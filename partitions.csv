@@ -1,0 +1,10 @@
+# Flash layout of the JC1070P470C (16 MB). Two 6 MB OTA slots: one runs, the other receives updates and is the way back.
+# NVS sits at 0x11000 (the board's original NVS offset), the table at 0x10000.
+nvs,       data, nvs,     0x11000,  0x6000
+phy_init,  data, phy,     0x17000,  0x1000
+otadata,   data, ota,     0x18000,  0x2000
+factory,   app,  factory, 0x20000,  0x300000
+ota_0,     app,  ota_0,   0x320000, 0x600000
+ota_1,     app,  ota_1,   0x920000, 0x600000
+storage,   data, fat,     0xf20000, 0xd0000
+coredump,  data, coredump,0xff0000, 0x10000

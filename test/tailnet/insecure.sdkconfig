@@ -1,0 +1,7 @@
+# TEST IMAGES ONLY: the throwaway Headscale in test/tailnet/start.sh has a certificate from a private CA, which the
+# panel cannot check. These options turn certificate checks off for the control server, the DERP relay and the
+# /key request. Never ship an image built with this file.
+CONFIG_ML_CTRL_TLS_VERIFY_CERT=n
+CONFIG_ML_DERP_VERIFY_CERT=n
+CONFIG_ESP_TLS_INSECURE=y
+CONFIG_ESP_TLS_SKIP_SERVER_CERT_VERIFY=y

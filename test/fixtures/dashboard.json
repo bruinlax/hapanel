@@ -1,0 +1,72 @@
+{
+  "views": [
+    {
+      "title": "Home",
+      "path": "home",
+      "type": "sections",
+      "max_columns": 4,
+      "sections": [
+        {
+          "type": "grid",
+          "cards": [
+            {"type": "heading", "heading": "Living room"},
+            {"type": "entities", "entities": [
+              {"entity": "light.bed_light"},
+              "light.ceiling_lights",
+              {"entity": "switch.decorative_lights"},
+              {"entity": "fan.living_room_fan"},
+              {"entity": "cover.kitchen_window"},
+              {"entity": "sensor.outside_temperature"},
+              {"type": "divider"},
+              {"entity": "binary_sensor.movement_backyard"},
+              {"entity": "input_boolean.guest_mode", "name": "Guests"},
+              {"type": "section", "label": "More"},
+              {"entity": "button.push"},
+              {"entity": "lock.front_door"},
+              {"type": "weblink", "url": "https://example.com", "name": "Example"}
+            ]}
+          ]
+        },
+        {
+          "type": "grid",
+          "cards": [
+            {"type": "heading", "heading": "Outside"},
+            {"type": "markdown", "title": "Today",
+             "content": "Outside it is **{{ states('sensor.outside_temperature') }} °C**.\n## Notes\n- Bins go out on Tuesday\n- <b>Water</b> the plants"},
+            {"type": "grid", "columns": 3, "square": true, "cards": [
+              {"type": "picture-glance", "title": "Porch", "camera_image": "camera.demo_camera", "camera_view": "auto", "fit_mode": "cover",
+               "entities": [{"entity": "light.bed_light"}]},
+              {"type": "picture-glance", "title": "Yard", "camera_image": "camera.demo_camera", "camera_view": "auto", "fit_mode": "cover", "entities": []},
+              {"type": "picture-glance", "title": "Drive", "camera_image": "camera.demo_camera", "camera_view": "auto", "fit_mode": "cover", "entities": []}
+            ]}
+          ]
+        },
+        {
+          "type": "grid",
+          "cards": [
+            {"type": "heading", "heading": "Kitchen"},
+            {"type": "tile", "entity": "light.kitchen_lights"},
+            {"type": "tile", "entity": "sensor.outside_humidity"},
+            {"type": "custom:example-card", "entity": "light.kitchen_lights"}
+          ]
+        }
+      ]
+    },
+    {
+      "title": "More",
+      "path": "more",
+      "cards": [
+        {"type": "entities", "title": "Covers", "entities": ["cover.hall_window", "cover.garage_door"]},
+        {"type": "vertical-stack", "cards": [
+          {"type": "heading", "heading": "Stacked"},
+          {"type": "entities", "entities": ["light.office_rgbw_lights"]}
+        ]},
+        {"type": "horizontal-stack", "cards": [
+          {"type": "button", "entity": "light.living_room_rgbww_lights"},
+          {"type": "button", "entity": "switch.ac"}
+        ]},
+        {"type": "glance", "entities": ["sensor.outside_temperature", "sensor.outside_humidity"]}
+      ]
+    }
+  ]
+}

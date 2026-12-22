@@ -1,0 +1,53 @@
+menu "hapanel"
+
+config HAPANEL_IMPORT_NVS_NAMESPACE
+    string "Carry over Wi-Fi from this NVS namespace"
+    default ""
+    help
+        When hapanel has no Wi-Fi network of its own yet, it reads the keys "ssid", "pass" and (for the network
+        console) "key" from this NVS namespace, read-only, and copies them into its own settings. Use it when
+        replacing another firmware that stored its network under those keys. Empty: no import.
+
+config HAPANEL_SPEAKER_VOLUME_MAX
+    int "Speaker volume cap (percent)"
+    range 10 100
+    default 85
+
+config HAPANEL_SPEAKER_VOLUME_DEFAULT
+    int "Speaker volume on first boot (percent)"
+    range 0 100
+    default 45
+
+config HAPANEL_BACKLIGHT_PERCENT
+    int "Screen brightness (percent)"
+    range 5 100
+    default 50
+    help
+        Weak USB supplies can brown out at high backlight levels; 50 % is a safe default.
+
+config HAPANEL_AI_BASE_URL
+    string "OpenAI-compatible API address"
+    default "https://api.openai.com/v1"
+    help
+        Where the OpenAI assistant sends requests. Any service with the same API can be used.
+
+config HAPANEL_AI_CHAT_MODEL
+    string "Chat model (answers, and speaks them when no speech model is set)"
+    default "gpt-audio-1.5"
+
+config HAPANEL_AI_STT_MODEL
+    string "Speech-to-text model"
+    default "gpt-transcribe"
+
+config HAPANEL_AI_VOICE
+    string "Voice"
+    default "cedar"
+
+config HAPANEL_AI_SPEECH_MODEL
+    string "Separate text-to-speech model (empty: the chat model speaks)"
+    default ""
+    help
+        For services whose chat models cannot return audio: the answer is then spoken through <address>/audio/speech
+        with this model.
+
+endmenu

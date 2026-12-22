@@ -1,0 +1,13 @@
+build/
+managed_components/
+dist/
+sdkconfig
+sdkconfig.old
+*.pem
+*.key
+*.pyc
+__pycache__/
+.venv/
+venv/
+node_modules/
+.worktrees/

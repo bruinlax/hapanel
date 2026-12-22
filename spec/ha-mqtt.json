@@ -1,0 +1,32 @@
+{
+  "_what": "The one declaration of what a panel tells Home Assistant over MQTT and which commands it takes. tools/gen_ha_mqtt.py turns it into main/ha_mqtt_spec.h for the firmware; the Python package in server/ reads this file directly. Change it here, then run the generator.",
+  "version": 1,
+  "topic_root": "hapanel",
+  "discovery_prefix": "homeassistant",
+  "commands": [
+    {"name": "view", "payload": "text", "max": 40, "what": "show a dashboard view, by its title as listed in the View select"},
+    {"name": "screen", "payload": "on_off", "what": "turn the screen on or off"},
+    {"name": "brightness", "payload": "int", "min": 0, "max": 100, "what": "screen brightness in percent"},
+    {"name": "volume", "payload": "int", "min": 0, "max": 100, "what": "speaker volume in percent"},
+    {"name": "say", "payload": "text", "max": 200, "what": "speak this text through Home Assistant's text to speech"},
+    {"name": "play", "payload": "url", "max": 300, "what": "play a sound from an http(s) URL"},
+    {"name": "wake", "payload": "none", "what": "wake the screen as if touched"},
+    {"name": "snapshot", "payload": "none", "what": "send one camera picture (only while the camera is allowed in Settings)"}
+  ],
+  "state": [
+    {"field": "view", "type": "text", "what": "the title of the view on screen"},
+    {"field": "screen", "type": "on_off"},
+    {"field": "brightness", "type": "int"},
+    {"field": "volume", "type": "int"},
+    {"field": "camera", "type": "on_off", "what": "ON while a picture can leave the panel"}
+  ],
+  "entities": [
+    {"key": "view", "platform": "select", "name": "View", "icon": "mdi:view-dashboard", "command": "view", "state_field": "view", "options": "views"},
+    {"key": "screen", "platform": "light", "name": "Screen", "icon": "mdi:tablet", "command": "screen", "state_field": "screen", "brightness_command": "brightness", "brightness_field": "brightness"},
+    {"key": "volume", "platform": "number", "name": "Volume", "icon": "mdi:volume-high", "command": "volume", "state_field": "volume", "min": 0, "max": 100, "unit": "%"},
+    {"key": "say", "platform": "notify", "name": "Say", "icon": "mdi:account-voice", "command": "say"},
+    {"key": "wake", "platform": "button", "name": "Wake screen", "icon": "mdi:gesture-tap", "command": "wake"},
+    {"key": "snapshot", "platform": "button", "name": "Take picture", "icon": "mdi:camera", "command": "snapshot", "only_with_camera": true},
+    {"key": "camera", "platform": "camera", "name": "Camera", "image": "camera", "only_with_camera": true}
+  ]
+}

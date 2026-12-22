@@ -1,0 +1,28 @@
+{
+  "title": "Extras",
+  "views": [
+    {
+      "title": "Climate",
+      "path": "climate",
+      "cards": [
+        {"type": "thermostat", "entity": "climate.heatpump"},
+        {"type": "thermostat", "entity": "climate.ecobee", "name": "Two set points"},
+        {"type": "weather-forecast", "entity": "weather.demo_weather_south", "forecast_type": "daily"},
+        {"type": "button", "name": "Back to More", "icon": "mdi:chevron-left", "show_state": false,
+         "tap_action": {"action": "navigate", "navigation_path": "/lovelace/more"}},
+        {"type": "button", "name": "Weather view", "icon": "mdi:chevron-right", "show_state": false,
+         "tap_action": {"action": "navigate", "navigation_path": "/panel-extras/weather"}}
+      ]
+    },
+    {
+      "title": "Weather",
+      "path": "weather",
+      "cards": [
+        {"type": "weather-forecast", "entity": "weather.demo_weather_north", "show_forecast": false},
+        {"type": "thermostat", "entity": "climate.hvac"},
+        {"type": "button", "name": "History", "icon": "mdi:home",
+         "tap_action": {"action": "navigate", "navigation_path": "/history"}}
+      ]
+    }
+  ]
+}
