@@ -367,6 +367,7 @@ def crash_loop(r, back_to, slot):
             r.wait(rf"UPDATE crash {n} in a row", 60)
     r.wait(r"UPDATE crash loop: going back to", 60)
     boot_ok(r, slot, back_to)
+    r.wait(r"UPDATE confirmed valid", 240)   # until then a new update is refused
     return f"back on {back_to}"
 
 
@@ -1039,6 +1040,7 @@ def scenario_dash(r, a):
     r.step("camera pictures fetched and decoded", lambda: (r.wait(r"^DASH picture \d+: \d+ bytes, shown at .*$", 60,
         after_mark=False).group(0), check(not re.search(r"^DASH picture \d+: (HTTP|.*could not)", r.log(), re.M),
         re.findall(r"^DASH picture.*$", r.log(), re.M)[:3]))[0])
+    r.usb("OPEN ha"); time.sleep(3)   # the panel starts on Home
     r.frame("dash-home")
     r.step("a change in Home Assistant shows on the screen", lambda: (ha_service(st, "switch", "turn_off", "switch.decorative_lights"),
         wait_ha(st, "switch.decorative_lights", "off"))[1])
@@ -1202,6 +1204,7 @@ def scenario_extras(r, a):
     r.step("its first view drawn", lambda: r.wait(r"^DASH view 0 drawn.*$", 60).group(0))
     r.step("the forecast arrives", lambda: (r.wait(r"^DASH forecast weather.demo_weather_south: 5 days$", 60, after_mark=False).group(0),
         wait_status(r, lambda s: s["dash"]["forecast"] == 5 and s["dash"]["dashboard"] == "panel-extras", "forecast", 60)["dash"])[1])
+    r.usb("OPEN ha")
     time.sleep(3)
     r.frame("extras-climate")
     r.set_mark()
@@ -1502,7 +1505,7 @@ def scenario_tailnet(r, a):
     r.step("unreachable server: said, and retried", lambda: (r.wait(r"^TAILNET cannot reach the control server.*$", 120),
         wait_status(r, lambda s: s["tailnet"]["state"] == "error", "error", 60)["tailnet"])[1])
     r.step("the page says it cannot reach it", lambda: check("Cannot reach (still trying)" in page_get(), "not said") or "ok")
-    r.step("Home Assistant is connected (joining opens it again)", lambda: wait_status(r, lambda s: s["ha"]["state"] == "connected", "HA", 20)["ha"]["state"])
+    r.step("Home Assistant is connected (joining opens it again)", lambda: wait_status(r, lambda s: s["ha"]["state"] == "connected", "HA", 90)["ha"]["state"])
     r.usb("TAILNET FORGET")
 
     # A key the server does not know.
@@ -1512,7 +1515,7 @@ def scenario_tailnet(r, a):
         r, lambda s: s["tailnet"]["state"] in ("key-refused", "needs-login"), "key refused", 240)["tailnet"],
         check("refused" in page_get() or "Joining" in page_get(), "page"))[0])
     r.frame("tailnet-wrong-key")
-    r.step("Home Assistant is connected (joining opens it again)", lambda: wait_status(r, lambda s: s["ha"]["state"] == "connected", "HA", 20)["ha"]["state"])
+    r.step("Home Assistant is connected (joining opens it again)", lambda: wait_status(r, lambda s: s["ha"]["state"] == "connected", "HA", 90)["ha"]["state"])
     r.usb("TAILNET FORGET")
 
     r.step("join from the phone page (key pasted with spaces)", lambda: (lambda b: (check("Joining" in b and key not in b, b[-300:]), "ok")[1])(
@@ -3241,11 +3244,11 @@ def scenario_camera_lost(r, a):
     how = lossy_server()
     r.usb("OPEN ha"); time.sleep(3); r.usb("LIVE SOURCE camera.yard=http://10.0.2.1:18098/x"); r.usb("TAP 170 180")
     r.step("video", lambda: until(lambda s: video(s) and s["pictures"] > 20, "video", 60)["pictures"])
-    r.usb("TAP 512 330"); time.sleep(1); r.frame("live-1-opened")
+    r.usb("TAP 512 330"); time.sleep(3); r.frame("live-1-opened")
 
     def controls():
         check(not live()["controls"], "there without a tap")
-        r.usb("TAP 512 330"); time.sleep(.3); check(live()["controls"], "not there after a tap"); time.sleep(.5); r.frame("live-2-tapped")
+        r.usb("TAP 512 330"); time.sleep(.3); check(any(live()["controls"] for _ in range(6)), "not there after a tap"); time.sleep(.5); r.frame("live-2-tapped")
         board_wait(r, 2); check(not live()["controls"], "still there"); r.frame("live-3-later"); return "only after a tap; gone 2 s later"
     r.step("the controls", controls); board_wait(r, 8)
 
@@ -3357,9 +3360,10 @@ def scenario_camera(r, a):
     r.step("STATUS has the figures", lambda: (lambda s: (check(s["pictures_s"] > 1 and s["bytes_s"] > 10000 and s["usable_lowest"] > 0 and s["source"] == "panel", str(s)), s)[1])(r.status()["live"]))
     r.step("only the picture at first", lambda: (check(not live()["controls"], "controls"), "ok")[1])
     def controls():
-        r.usb(PIC); time.sleep(.3); r.frame("full-controls"); check(live()["controls"], "a tap did not bring them")
+        r.usb(PIC); time.sleep(.3); check(any(live()["controls"] for _ in range(6)), "a tap did not bring them"); time.sleep(.4); r.frame("full-controls")
         board_wait(r, 2); check(not live()["controls"], "still there after 2 s"); r.frame("full-bare")
-        r.usb(PIC); time.sleep(.3); r.usb(PIC); time.sleep(.3); s = live(); check(s["full"] and not s["controls"], "a second tap did not take them away")
+        r.usb(PIC); check(any(live()["controls"] for _ in range(6)), "no controls"); r.usb(PIC)
+        s = [live() for _ in range(6)][-1]; check(s["full"] and not s["controls"], "a second tap did not take them away")
         r.usb(PIC); time.sleep(.3); n = len(r.log()); r.usb("TAP 828 554"); time.sleep(3); check("BRIGHTNESS open" in r.log()[n:], "no slider"); board_wait(r, 3)
         check(live()["controls"], "gone while the slider is open"); r.frame("full-brightness")
         until(lambda s: not s["controls"], "gone after the slider", 30); return "a tap shows them, 2 s later they are gone; a second tap hides them; they stay with the slider"

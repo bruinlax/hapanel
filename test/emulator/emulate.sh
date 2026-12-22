@@ -87,7 +87,7 @@ if [[ "$scenario" == browser ]]; then
     -v "$repo/test/emulator/browser_check.py:/t/browser_check.py:ro" -v "$(realpath "$3"):/in/ha.json:ro" \
     "$pw_image" python -I /t/browser_check.py /in/ha.json ${HAPANEL_BROWSERS:-} > "$out/browsers.log" 2>&1 &
   pw_pid=$!
-  trap 'kill "$pw_pid" 2>/dev/null; docker rm -f hapanel-browsers >/dev/null 2>&1 || true' EXIT
+  trap 'kill "$pw_pid" 2>/dev/null || true; docker rm -f hapanel-browsers >/dev/null 2>&1 || true' EXIT
 fi
 if [[ "$scenario" == tailnet ]]; then
   mounts=(-v "$(realpath "$3"):/in/ha.json:ro" -v "$(realpath "$4"):/in/mic.wav:ro" -v "$(realpath "$5"):/in/tailnet:ro")
@@ -114,9 +114,11 @@ if [[ "$scenario" == tailnet ]]; then
       case "$name" in
       everyone*)   # every other client, one after another: the console's greeting over the tunnel
         n="$(($(wc -l < "$5/peers") - 1))"; good=0; bad=""
-        for i in $(seq "$n"); do
-          docker exec hapanel-tsmany sh -c "sleep 4 | timeout 25 tailscale --socket=/s/$i/sock nc $ip 3232 2>/dev/null | head -c 5" | grep -q NONCE \
-            && good=$((good + 1)) || bad="$bad $i"
+        for i in $(seq "$n"); do   # a try ends after 4 s, sooner than a lost handshake is sent again: three tries
+          ok=""; for try in 1 2 3; do
+            docker exec hapanel-tsmany sh -c "sleep 4 | timeout 25 tailscale --socket=/s/$i/sock nc $ip 3232 2>/dev/null | head -c 5" | grep -q NONCE \
+              && { ok=1; break; }; echo "client $i: try $try got no answer" >> "$out/everyone-tries.txt"
+          done; [[ -n "$ok" ]] && good=$((good + 1)) || bad="$bad $i"
         done; echo "$good of $n; not: ${bad:-none}" ;;
       agent*)      # the MCP server's client code, on the computer registered last
         docker run --rm "${labels[@]}" --network container:hapanel-tspeer -v "$repo/mcp:/mcp:ro" -v "$out/console.key:/key:ro" \
