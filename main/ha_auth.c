@@ -1,3 +1,4 @@
+#include "esp_attr.h"
 #include "ha_auth.h"
 #include "oauth.h"
 #include "ha_msg.h"
@@ -16,7 +17,7 @@ static SemaphoreHandle_t lock;
 static char base[128], client_id[160];
 static char pending_base[128], pending_client[160], pending_state[33];
 static int64_t pending_at;
-static char access[1024];
+static EXT_RAM_BSS_ATTR char access[1024];
 static int64_t access_expires_us;
 static bool long_lived;   // signed in with a long-lived access token (no refresh)
 

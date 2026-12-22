@@ -5,6 +5,7 @@
 #include <string.h>
 #include <math.h>
 #include "dash_model.h"
+#include "camera_src.h"
 #include "cJSON.h"
 
 extern int failures, checks;
@@ -279,7 +280,44 @@ static void test_nav(void) {
     CHECK(dash_nav_parse(longp, &n) && strlen(n.dashboard) == sizeof(n.dashboard) - 1);   // cut, never overrun
 }
 
+// Where a camera's live video comes from.
+static void test_camera_src(void) {
+    char o[64];
+    const char *m = " camera.a=camera.b\r\n*=http://h:1984/x?src={camera}&y\ncamera.c=https://h/c \n";
+    CHECK(camera_src_valid(m) && camera_src_valid("") && camera_src_valid("\n \n"));
+    CHECK(camera_src_find(m, "camera.a", o, sizeof(o)) && !strcmp(o, "camera.b"));
+    CHECK(camera_src_find(m, "camera.c", o, sizeof(o)) && !strcmp(o, "https://h/c"));   // its own line, also after *
+    CHECK(camera_src_find(m, "camera.yard", o, sizeof(o)) && !strcmp(o, "http://h:1984/x?src=yard&y"));
+    CHECK(!camera_src_find(m, "camera.a_much_longer_name_than_the_buffer_has_room_for_in_it", o, sizeof(o)));
+    CHECK(!camera_src_find("camera.a=camera.b", "camera.ab", o, sizeof(o)) && !camera_src_find("", "camera.a", o, sizeof(o)));
+    CHECK(!camera_src_valid("camera.a") && !camera_src_valid("light.a=camera.b") && !camera_src_valid("camera.a=ftp://x/y") &&
+          !camera_src_valid("camera.a=http://x/a b"));
+    CHECK(camera_retry_s(0, -1) == 10 && camera_retry_s(1, -1) == 20 && camera_retry_s(2, 200) == 40 && camera_retry_s(9, -1) == 60 &&
+          camera_retry_s(9, 0) == 5 && camera_retry_s(0, 90) == 5);
+    CHECK(camera_part_length("Content-length: 25442") == 25442 && camera_part_length("Content-Type: image/jpeg") == -1 &&
+          camera_part_length("Content-Length: x") == -1 && camera_part_length("Content-Length: -5") == -1);
+}
+
+// JPEG headers: the size is rounded up to whole blocks for the hardware decoder.
+static void test_camera_jpeg(void) {
+    uint8_t j[] = {0xFF, 0xD8, 0xFF, 0xE0, 0, 4, 1, 2, 0xFF, 0xC0, 0, 17, 8, 1, 1, 1, 119, 3, 1, 0x22, 0, 2, 0x11, 1, 3, 0x11, 1, 0xFF, 0xDA};
+    camera_jpeg_t o;
+    CHECK(camera_jpeg_fit(j, sizeof(j), &o) && o.w == 375 && o.h == 257 && o.sw == 384 && o.sh == 272 && !o.gray);
+    CHECK(j[13] == 1 && j[14] == 16 && j[15] == 1 && j[16] == 128);
+    j[19] = 0x21; j[14] = 1;
+    CHECK(camera_jpeg_fit(j, sizeof(j), &o) && o.sw == 384 && o.sh == 264);
+    j[19] = 0x12;
+    CHECK(!camera_jpeg_fit(j, sizeof(j), &o));                       // 4:4:0
+    j[19] = 0x22; j[9] = 0xC2;
+    CHECK(!camera_jpeg_fit(j, sizeof(j), &o));                       // progressive
+    j[9] = 0xC0; j[17] = 1; j[14] = 1;
+    CHECK(camera_jpeg_fit(j, sizeof(j), &o) && o.gray && o.sh == 264);
+    for (size_t n = 0; n < 27; n++) CHECK(!camera_jpeg_fit(j, n, &o));   // cut short
+}
+
 void test_dash(void) {
+    test_camera_src();
+    test_camera_jpeg();
     test_config();
     test_states();
     test_markdown();

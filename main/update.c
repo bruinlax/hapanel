@@ -218,7 +218,14 @@ void update_crash_guard(void) {
     esp_app_desc_t d;
     const esp_partition_t *p = previous(&d);
     guard.crashes = 0;
-    if (!p) { printf("UPDATE crash loop, but there is no previous firmware to go back to\n"); return; }
+    if (!p) {   // nothing in the other slot: the factory image, from which GOBACK or an update leads out again
+        p = esp_partition_find_first(ESP_PARTITION_TYPE_APP, ESP_PARTITION_SUBTYPE_APP_FACTORY, NULL);
+        if (!p || p == esp_ota_get_running_partition() || esp_ota_get_partition_description(p, &d) != ESP_OK ||
+            strcmp(d.project_name, esp_app_get_description()->project_name)) {   // a firmware from before hapanel is no way back
+            printf("UPDATE crash loop, but there is no previous firmware to go back to\n");
+            return;
+        }
+    }
     if (esp_ota_set_boot_partition(p) != ESP_OK) { printf("UPDATE crash loop: could not select the previous firmware\n"); return; }
     printf("UPDATE crash loop: going back to %s (%s); restarting\n", d.version, p->label);
     vTaskDelay(pdMS_TO_TICKS(200));

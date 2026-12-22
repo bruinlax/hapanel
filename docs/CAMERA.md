@@ -4,6 +4,11 @@ A tap on a camera card opens its live view: a sheet, or the whole screen (the **
 picture). The line at the top says what is shown: **Live**, **Live, 2 a second**, **A picture every 3 s**,
 **Reconnecting** or **Not available**. A picture that is not live is dimmed.
 
+Full screen shows only the picture. A tap, and nothing else, brings up three small buttons in the bottom right corner
+(brightness, smaller, close); they go 1.5 seconds after the last touch, or at once with another tap on the picture. When no
+picture has come for 5 seconds, a small word in that corner says so. Nothing is ever put at the top or the left, where cameras
+print their name and the time.
+
 While a live view is open the screen does not dim, sleep or show the clock. After 30 minutes without a touch it asks
 "Still watching?", and a minute later it closes (Settings > Home Assistant > Keep the screen on during live video).
 
@@ -32,6 +37,11 @@ For a slow link, a second copy named `camera.drive_panel_small` (for example `sc
 when the link cannot carry the first. Without it the panel stays on the stream, passes pictures over and opens it again
 now and then for the newest; under one picture a second it asks for still pictures, one after the other: fewer
 pictures, but never old ones.
+
+**When the video goes away.** A stream that ended is opened again at once, then every 5 seconds for two minutes, which is longer
+than Home Assistant takes to start again. Otherwise (a slow link, an address that does not answer) the video is tried again after
+10, 20 and 40 seconds, then once a minute. Between tries there are still pictures, about one a second when the link allows it, and
+the words say **Still pictures**. The last picture stays until the next one is there.
 
 ## Other sources
 

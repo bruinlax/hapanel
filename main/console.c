@@ -1,3 +1,5 @@
+#include "esp_attr.h"
+#include "stacks.h"
 #include "console.h"
 #include "agent.h"
 #include "agent_keys.h"
@@ -11,8 +13,10 @@
 #include "dash.h"
 #include "tailnet.h"
 #include "dash_ui.h"
+#include "camera_view.h"
 #include "clock.h"
 #include "json_depth.h"
+#include "mascot_view.h"
 #include "web_auth.h"
 
 size_t lv_mem_internal_used(void);   // lv_mem_psram.c
@@ -119,6 +123,8 @@ static const char *reset_name(void) {
     }
 }
 
+void hosted_link_counts(unsigned *bad_reads, unsigned *late_reads, unsigned *no_answer, unsigned *restarted);   // hosted_rpc.c
+
 // STATUS: one JSON line. No secrets, no audio, no words: only lengths and timings of the last voice turn.
 static void status_json(int fd) {
     status_t s; status_get(&s);
@@ -144,7 +150,7 @@ static void status_json(int fd) {
     bool clock_on = false;
     if (display_lock(200)) { clock_on = clock_showing(); display_unlock(); }
     // Every string is escaped: some come from outside (Home Assistant's error messages, network names).
-    static char e[15][200];   // one STATUS at a time (one_command)
+    static EXT_RAM_BSS_ATTR char e[15][200];   // one STATUS at a time (one_command)
     json_escape(e[0], sizeof(e[0]), other_version);
     json_escape(e[1], sizeof(e[1]), net_wifi_state());
     json_escape(e[2], sizeof(e[2]), j.message);
@@ -163,14 +169,20 @@ static void status_json(int fd) {
     int clients = agent_clients(who, sizeof(who));
     json_escape(e[13], sizeof(e[13]), who);
     json_escape(e[14], sizeof(e[14]), clock_zone());
-    static const char *const apps[] = {"home", "dashboard", "ha", "settings"};
+    static const char *const apps[] = {"home", "dashboard", "ha", "settings", "photos"};
     capture_t cap = privacy_state();
+    mascot_speed_t mascot = mascot_view_speed();
+    char live[288];
+    camera_view_status(live, sizeof(live));
+    unsigned bad_reads, late_reads, no_answer, link_restarts;
+    hosted_link_counts(&bad_reads, &late_reads, &no_answer, &link_restarts);
+    TaskHandle_t lvgl = xTaskGetHandle("taskLVGL");   // the least stack it has had left
     console_printf(fd,
         "{\"type\":\"hapanel\",\"version\":\"%s\",\"mac\":\"%02x:%02x:%02x:%02x:%02x:%02x\",\"partition\":\"%s\","
         "\"ota_state\":\"%s\",\"previous\":{\"partition\":\"%s\",\"version\":\"%s\"},\"update\":\"signed-v1\","
-        "\"uptime_s\":%lld,\"reset\":\"%s\",\"crashes\":%u,\"rtc_boots\":%u,\"ha_handlers\":%u,\"heap_internal\":%u,\"heap_internal_min\":%u,\"heap_internal_largest\":%u,\"lvgl_internal\":%u,\"heap_psram\":%u,"
+        "\"uptime_s\":%lld,\"reset\":\"%s\",\"crashes\":%u,\"rtc_boots\":%u,\"ha_handlers\":%u,\"heap_internal\":%u,\"heap_internal_min\":%u,\"heap_internal_largest\":%u,\"heap_usable\":%u,\"heap_usable_min\":%u,\"heap_usable_largest\":%u,\"lvgl_internal\":%u,\"heap_psram\":%u,"
         "\"wifi\":{\"state\":\"%s\",\"detail\":\"%s\",\"ip\":\"%s\",\"rssi\":%d,\"ethernet\":%s,\"setup_hotspot\":%s,"
-        "\"saved\":%d,\"join\":\"%s\",\"join_message\":\"%s\"},"
+        "\"saved\":%d,\"join\":\"%s\",\"join_message\":\"%s\",\"link_bad_reads\":%u,\"link_late_reads\":%u,\"link_no_answer\":%u,\"link_restarts\":%u},"
         "\"ha\":{\"state\":\"%s\",\"error\":\"%s\",\"websocket\":%s},\"tailnet\":{\"state\":\"%s\",\"ip\":\"%s\"},"
         "\"voice\":{\"state\":\"%s\",\"wake_word\":%s,\"model\":\"%s\",\"microphone\":%s,\"audio_error\":\"%s\","
         "\"assistant\":\"%s\",\"openai_key\":%s,\"volume\":%d,\"playing\":%s,\"turns\":%u,\"turns_failed\":%u,"
@@ -178,22 +190,27 @@ static void status_json(int fd) {
         "\"tts_request_ms\":%d,\"audio_start_ms\":%d,\"done_ms\":%d,\"error\":\"%s\",\"error_code\":\"%s\"}},"
         "\"dash\":{\"views\":%d,\"view\":%d,\"cards\":%d,\"pictures\":%d,\"entities\":%d,\"problem\":\"%s\",\"dashboard\":\"%s\",\"forecast\":%d},"
         "\"mqtt\":\"%s\",\"clock\":{\"time\":\"%s\",\"zone\":\"%s\",\"showing\":%s,\"backlight\":%d},"
-        "\"app\":\"%s\",\"agents\":{\"connected\":%d,\"names\":\"%s\",\"sound\":\"%s\"},\"privacy\":{\"microphone\":\"%s\",\"muted\":%s,\"camera\":\"none\"}}\n",
+        "\"app\":\"%s\",\"agents\":{\"connected\":%d,\"names\":\"%s\",\"sound\":\"%s\"},\"privacy\":{\"microphone\":\"%s\",\"muted\":%s,\"camera\":\"%s\"},"
+        "\"mascot\":{\"fps\":%.1f,\"ms\":%.1f,\"most_ms\":%.1f},\"live\":%s,\"lvgl_stack\":%u}\n",
         esp_app_get_description()->version, mac[0], mac[1], mac[2], mac[3], mac[4], mac[5], update_running_slot(),
         update_ota_state(), other, e[0], (long long)(esp_timer_get_time() / 1000000), reset_name(),
         update_crash_count(), update_rtc_boots(), ha_ws_handlers_in_use(),
         (unsigned)heap_caps_get_free_size(MALLOC_CAP_INTERNAL), (unsigned)heap_caps_get_minimum_free_size(MALLOC_CAP_INTERNAL),
-        (unsigned)heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL), (unsigned)lv_mem_internal_used(),
+        (unsigned)heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL),
+        // What drivers, Wi-Fi and the hash hardware can use: the figures above count 39 KB that DMA cannot reach.
+        (unsigned)heap_caps_get_free_size(MALLOC_CAP_INTERNAL | MALLOC_CAP_DMA), (unsigned)heap_caps_get_minimum_free_size(MALLOC_CAP_INTERNAL | MALLOC_CAP_DMA), (unsigned)heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL | MALLOC_CAP_DMA),
+        (unsigned)lv_mem_internal_used(),
         (unsigned)heap_caps_get_free_size(MALLOC_CAP_SPIRAM),
         net_name(s.net), e[1], e[11], s.rssi, s.eth_up ? "true" : "false", s.setup_ap[0] ? "true" : "false",
-        saved_count, join_names[j.state], e[2],
+        saved_count, join_names[j.state], e[2], bad_reads, late_reads, no_answer, link_restarts,
         ha_name(s.ha), e[3], ha_ws_ready() ? "true" : "false", tailnet_state(), tip,
         voice_name(s.voice), s.wake_enabled ? "true" : "false", e[10], s.mic_ok ? "true" : "false",
         e[4], s.openai || (!ha_ws_ready() && openai_has_key()) ? "openai" : "home-assistant", openai_has_key() ? "true" : "false", s.volume, s.playing ? "true" : "false", s.turns, s.turns_failed,
         (unsigned)strlen(s.heard), (unsigned)strlen(s.answer), s.t_run_start, s.t_stt_end, s.t_intent_end, s.t_tts_end,
         s.t_audio_start, s.t_done, e[5], e[6],
         dv, dcur, dcards, dpics, dents, e[7], e[12], dforecast, e[8], e[9], e[14], clock_on ? "true" : "false", screen_level(),
-        apps[ui_app()], clients, e[13], sound_names[agent_sound()], privacy_name(cap), privacy_muted() ? "true" : "false");
+        apps[ui_app()], clients, e[13], sound_names[agent_sound()], privacy_name(cap), privacy_muted() ? "true" : "false", privacy_camera_on() ? "on" : "off",
+        mascot.fps, mascot.ms, mascot.most_ms, live, lvgl ? (unsigned)uxTaskGetStackHighWaterMark(lvgl) : 0);
 }
 
 static bool unhex(const char *in, char *out, size_t cap) {
@@ -212,6 +229,22 @@ static void command(const char *line, int in_fd, int out_fd, bool usb, const uin
     if (agent_command(line, out_fd, seal_key)) return;
     if (update_command(line, in_fd, out_fd)) return;
     if (!strcmp(line, "STATUS")) { status_json(out_fd); return; }
+    if (!strncmp(line, "LIVE", 4)) {   // a camera's live view: camera_view.h
+        char o[480];
+        camera_view_command(line + 4, usb, o, sizeof(o));
+        console_printf(out_fd, "%s\n", o);
+        return;
+    }
+    if (usb && !strncmp(line, "IDLE SAVER ", 11)) { clock_test_saver(atoi(line + 11)); console_printf(out_fd, "OK\n"); return; }   // tests: seconds
+    if (usb && !strncmp(line, "IDLE OFF ", 9)) { clock_test_off(atoi(line + 9)); console_printf(out_fd, "OK\n"); return; }
+    if (usb && !strncmp(line, "SWIPE ", 6)) {   // tests: SWIPE <x> <y> <to x> <to y>
+        int x, y, tx, ty;
+        bool ok = sscanf(line + 6, "%d %d %d %d", &x, &y, &tx, &ty) == 4;
+        if (ok) ui_swipe(x, y, tx, ty);
+        console_printf(out_fd, ok ? "OK\n" : "ERR invalid\n");
+        return;
+    }
+    if (usb && !strncmp(line, "IDLE ", 5)) { clock_set_after(atoi(line + 5)); console_printf(out_fd, "OK\n"); return; }   // tests: seconds
     if (!strcmp(line, "CLOCK")) {
         if (display_lock(1000)) { clock_show(); display_unlock(); }
         console_printf(out_fd, "OK\n");
@@ -237,8 +270,8 @@ static void command(const char *line, int in_fd, int out_fd, bool usb, const uin
     if (!strncmp(line, "ZONE ", 5)) { console_printf(out_fd, clock_set_zone(line + 5) ? "OK\n" : "ERR unknown-zone\n"); return; }
     if (!strncmp(line, "VIEW ", 5)) { dash_ui_show_view(atoi(line + 5)); console_printf(out_fd, "OK\n"); return; }
     if (!strcmp(line, "HELP")) {
-        console_printf(out_fd, "OK commands: STATUS, VOLUME <0-100>, WAKE ON|OFF, ASK, SAY <text>, PLAY <wav url>, TONES, "
-                               "GOBACK, REBOOT, SIGNOUT, TAP <x> <y>, UI, OPEN home|dashboard|ha|settings [panel|dashboard|ha|about], ZONE <name>, MUTE ON|OFF, SOUND none|chime|bell|soft, VIEW <n>, CLOCK, WEBCODE, ASSISTANT HA|OPENAI, AICONFIG <name> [value], AIKEY REMOVE, TAILNET OFF|FORGET, BEGIN/DATA/SIGN/COMMIT/ABORT, AGENT (docs/AGENT.md)%s\n",
+        console_printf(out_fd, "OK commands: STATUS, VOLUME <0-100>, WAKE ON|OFF, ASK, SAY <text>, PLAY <wav or mp3 url>, STOP, TONES, "
+                               "GOBACK, REBOOT, SIGNOUT, TAP <x> <y>, UI, OPEN home|dashboard|ha|photos [list]|settings [panel|dashboard|ha|photos|about], ZONE <name>, MUTE ON|OFF, SOUND none|chime|bell|soft, VIEW <n>, LIVE, CLOCK, WEBCODE, ASSISTANT HA|OPENAI, AICONFIG <name> [value], AIKEY REMOVE, TAILNET OFF|FORGET, BEGIN/DATA/SIGN/COMMIT/ABORT, AGENT (docs/AGENT.md)%s\n",
                        usb ? ", WIFI <hex ssid> <hex password>, TYPE <hex text>, AIKEY <hex key>, TAILNET <hex control|-> <hex key>, KEY, CRASHTEST" : "");
         return;
     }
@@ -248,6 +281,7 @@ static void command(const char *line, int in_fd, int out_fd, bool usb, const uin
     if (!strncmp(line, "SAY ", 4)) { console_printf(out_fd, assist_say(line + 4) ? "OK\n" : "ERR busy\n"); return; }
     if (!strncmp(line, "PLAY ", 5)) { console_printf(out_fd, player_queue_url(line + 5) ? "OK\n" : "ERR busy\n"); return; }
     if (!strcmp(line, "TONES")) { console_printf(out_fd, player_queue_tones() ? "OK\n" : "ERR busy\n"); return; }
+    if (!strcmp(line, "STOP")) { player_stop(); console_printf(out_fd, "OK\n"); return; }
     if (!strcmp(line, "ASSISTANT HA") || !strcmp(line, "ASSISTANT OPENAI")) {
         bool on = line[10] == 'O';
         console_printf(out_fd, openai_set_active(on) ? "OK\n" : "ERR no-openai-key\n");
@@ -276,7 +310,8 @@ static void command(const char *line, int in_fd, int out_fd, bool usb, const uin
         char hc[200] = "", hk[400] = "", ctl[96] = "", key[160] = "";
         const char *why = "invalid";
         bool ok = sscanf(line + 8, "%199s %399s", hc, hk) == 2 && (!strcmp(hc, "-") || unhex(hc, ctl, sizeof(ctl))) &&
-                  unhex(hk, key, sizeof(key)) && tailnet_enrol(ctl, key, &why);
+                  unhex(hk, key, sizeof(key)) && tailnet_join(ctl, key, &why);
+        if (ok) { ha_ws_reconnect(); mqtt_link_reconnect(); }   // as on the phone page (web.c)
         memset(key, 0, sizeof(key)); memset(hk, 0, sizeof(hk));
         console_printf(out_fd, ok ? "OK joining\n" : "ERR %s\n", why);
         return;
@@ -354,7 +389,7 @@ static void run_line(const char *line, int in_fd, int out_fd, bool usb, const ui
 // session. Replies are not signed. Update bytes after DATA are not either: the image's signature covers them.
 #define AUTH_US 5000000LL    // to answer the challenge, in all
 #define IDLE_US 20000000LL   // for each command line, in all
-static bool hmac(const uint8_t *key, size_t key_len, const uint8_t *msg, size_t len, uint8_t out[32]) {
+static bool hmac_once(const uint8_t *key, size_t key_len, const uint8_t *msg, size_t len, uint8_t out[32]) {
     psa_key_attributes_t a = PSA_KEY_ATTRIBUTES_INIT;
     psa_key_id_t k = 0;
     psa_set_key_type(&a, PSA_KEY_TYPE_HMAC);
@@ -365,6 +400,22 @@ static bool hmac(const uint8_t *key, size_t key_len, const uint8_t *msg, size_t 
     ok = ok && psa_mac_compute(k, PSA_ALG_HMAC(PSA_ALG_SHA_256), msg, len, out, 32, &n) == PSA_SUCCESS && n == 32;
     if (k) psa_destroy_key(k);
     psa_reset_key_attributes(&a);
+    return ok;
+}
+
+// The hash hardware needs a few small blocks of internal RAM. When there are none, a right key would look wrong: so some
+// is kept aside, and given up for that moment.
+static void *spare;
+static bool hmac(const uint8_t *key, size_t key_len, const uint8_t *msg, size_t len, uint8_t out[32]) {
+    bool ok = hmac_once(key, key_len, msg, len, out);
+    for (int i = 0; !ok && i < 3; i++) {
+        heap_caps_free(spare);
+        spare = NULL;
+        ok = hmac_once(key, key_len, msg, len, out);
+        if (!ok) vTaskDelay(pdMS_TO_TICKS(50));
+    }
+    // The allocator rounds a size up when it searches, so the hole just made may not fit the same size again.
+    for (size_t n = 1536; !spare && n >= 1024; n -= 64) spare = heap_caps_malloc(n, MALLOC_CAP_INTERNAL | MALLOC_CAP_DMA);
     return ok;
 }
 
@@ -394,7 +445,7 @@ static bool recv_line(int fd, char *line, size_t size, int64_t deadline) {
     return false;
 }
 
-typedef enum { ROLE_NONE, ROLE_AGENT, ROLE_FULL } role_t;
+typedef enum { ROLE_NONE, ROLE_BUSY, ROLE_AGENT, ROLE_FULL } role_t;   // busy: the key could not be checked
 
 // Which key signed the challenge: the console key, or one of the assistants' (AGENT commands and STATUS only).
 static char session_agent[9];   // that assistant key's id (one session at a time)
@@ -416,16 +467,18 @@ static role_t authenticate(int fd, uint8_t session_key[32]) {
     session_agent[0] = 0;
     for (int i = -1; i < n && !role; i++) {
         snprintf(key, sizeof(key), "%s", i < 0 ? net_console_key() : keys[i].key);
-        if (strlen(key) >= 16 && hmac((const uint8_t *)key, strlen(key), nonce, 32, mac) && same_hex(mac, answer + 5)) {
+        if (strlen(key) < 16) continue;
+        if (!hmac((const uint8_t *)key, strlen(key), nonce, 32, mac)) { role = ROLE_BUSY; break; }
+        if (same_hex(mac, answer + 5)) {
             role = i < 0 ? ROLE_FULL : ROLE_AGENT;
             if (i >= 0) memcpy(session_agent, keys[i].id, sizeof(session_agent));
         }
     }
     memset(keys, 0, sizeof(keys));
-    if (!role) { memset(key, 0, sizeof(key)); return ROLE_NONE; }
+    if (role < ROLE_AGENT) { memset(key, 0, sizeof(key)); return role; }
     uint8_t msg[39];
     memcpy(msg, "session", 7); memcpy(msg + 7, nonce, 32);
-    if (!hmac((const uint8_t *)key, strlen(key), msg, sizeof(msg), session_key)) role = ROLE_NONE;
+    if (!hmac((const uint8_t *)key, strlen(key), msg, sizeof(msg), session_key)) role = ROLE_BUSY;
     memset(key, 0, sizeof(key));
     return role;
 }
@@ -450,7 +503,11 @@ static void session(int fd, const uint8_t key[32], role_t role) {
         // The MAC covers "<counter> <command>": rebuild that without the MAC in the middle.
         static char signed_text[400];
         int n = snprintf(signed_text, sizeof(signed_text), "%lu %s", ctr, sp2 + 1);
-        if (n <= 0 || n >= (int)sizeof(signed_text) || !hmac(key, 32, (const uint8_t *)signed_text, n, mac) ||
+        if (n > 0 && n < (int)sizeof(signed_text) && !hmac(key, 32, (const uint8_t *)signed_text, n, mac)) {
+            send(fd, "ERR busy\n", 9, 0);
+            break;
+        }
+        if (n <= 0 || n >= (int)sizeof(signed_text) ||
             !same_hex(mac, sp1 + 1)) {
             send(fd, "ERR unsigned-command\n", 21, 0);
             break;
@@ -475,8 +532,7 @@ static void server_task(void *arg) {
     struct sockaddr_in addr = {.sin_family = AF_INET, .sin_port = htons(PORT), .sin_addr.s_addr = INADDR_ANY};
     if (s < 0 || bind(s, (struct sockaddr *)&addr, sizeof(addr)) || listen(s, 2)) {
         printf("CONSOLE network console failed to start\n");
-        vTaskDelete(NULL);
-        return;
+        vTaskSuspend(NULL);
     }
     listening = true;
     printf("CONSOLE network console on port %d\n", PORT);
@@ -489,11 +545,13 @@ static void server_task(void *arg) {
         setsockopt(fd, SOL_SOCKET, SO_SNDTIMEO, &t, sizeof(t));
         uint8_t key[32];
         role_t role = authenticate(fd, key);
-        if (role) {
+        if (role >= ROLE_AGENT) {
             t.tv_sec = IDLE_US / 1000000;
             setsockopt(fd, SOL_SOCKET, SO_SNDTIMEO, &t, sizeof(t));
             send(fd, "AUTHENTICATED\n", 14, 0);
             session(fd, key, role);
+        } else if (role == ROLE_BUSY) {
+            send(fd, "ERR busy\n", 9, 0);
         } else { send(fd, "ERR authentication\n", 19, 0); vTaskDelay(pdMS_TO_TICKS(500)); }
         memset(key, 0, sizeof(key));
         close(fd);
@@ -502,7 +560,7 @@ static void server_task(void *arg) {
 
 void console_start(void) {
     one_command = xSemaphoreCreateMutex();
-    xTaskCreate(server_task, "console", 8192, NULL, 5, NULL);
+    task_in_lp(server_task, "console", 8192, 5, NULL, tskNO_AFFINITY);
 }
 
 void console_usb_loop(void) {

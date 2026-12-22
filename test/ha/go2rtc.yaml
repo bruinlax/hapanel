@@ -1,0 +1,14 @@
+# A fake camera for test/ha/camera.sh: H.264 at 1920 x 1080, 20 pictures a second, as many real ones send, with the
+# time burnt in and a moving test picture; and the same as MJPEG at the panel's size, which is what the panel can decode.
+log:
+  level: info
+api:
+  listen: ":1984"
+rtsp:
+  listen: ":8554"
+streams:
+  yard: "exec:ffmpeg -hide_banner -loglevel error -re -f lavfi -i testsrc2=size=1920x1080:rate=20 -c:v libx264 -preset ultrafast -tune zerolatency -b:v 4M -g 40 -pix_fmt yuv420p -rtsp_transport tcp -f rtsp {output}"
+  yard_panel: "ffmpeg:yard#video=mjpeg#width=1024#height=576#raw=-r 15 -q:v 7"
+  yard_small: "ffmpeg:yard#video=mjpeg#width=640#height=360#raw=-r 10 -q:v 9"
+preload:   # always on, like a real camera
+  yard: "video"

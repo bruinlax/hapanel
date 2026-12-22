@@ -5,8 +5,7 @@
 #include "json_depth.h"
 
 // Copies a string member. A missing one is "". False when it is not a string, too long or has control characters.
-static bool text(const cJSON *o, const char *name, char *out, size_t size, bool lines) {
-    const cJSON *v = cJSON_GetObjectItemCaseSensitive(o, name);
+static bool copy(const cJSON *v, char *out, size_t size, bool lines) {
     out[0] = 0;
     if (!v) return true;
     if (!cJSON_IsString(v) || strlen(v->valuestring) >= size) return false;
@@ -14,6 +13,71 @@ static bool text(const cJSON *o, const char *name, char *out, size_t size, bool 
         if ((*p < 0x20 && !(lines && (*p == '\n' || *p == '\t'))) || *p == 0x7f) return false;
     strcpy(out, v->valuestring);
     return true;
+}
+
+static bool text(const cJSON *o, const char *name, char *out, size_t size, bool lines) {
+    return copy(cJSON_GetObjectItemCaseSensitive(o, name), out, size, lines);
+}
+
+static bool expires(const cJSON *o, int none, int *out) {
+    const cJSON *x = cJSON_GetObjectItemCaseSensitive(o, "expires");
+    *out = none;
+    if (!x) return true;
+    if (!cJSON_IsNumber(x) || !(x->valuedouble >= 0 && x->valuedouble <= AGENT_EXPIRES_MAX)) return false;
+    *out = x->valueint;
+    return true;
+}
+
+const char *agent_question_parse(const char *json, size_t len, agent_question_t *q) {
+    memset(q, 0, sizeof(*q));
+    cJSON *o = json_parse(json, len);
+    const cJSON *all = cJSON_GetObjectItemCaseSensitive(o, "choices"), *c;
+    const char *why = NULL;
+    int n = cJSON_IsArray(all) ? cJSON_GetArraySize(all) : 0, i = 0;
+    if (!cJSON_IsObject(o)) why = "bad-json";
+    else if (!text(o, "from", q->from, sizeof(q->from), false)) why = "bad-from";
+    else if (!text(o, "text", q->text, sizeof(q->text), false)) why = "bad-text";
+    else if (!q->text[strspn(q->text, " ")]) why = "no-text";
+    else if (n < 2 || n > AGENT_CHOICES_MAX) why = "bad-choices";
+    else if (!expires(o, AGENT_ASK_EXPIRES_S, &q->expires)) why = "bad-expires";
+    if (!why) cJSON_ArrayForEach(c, all) {
+        if (!copy(c, q->choices[i], sizeof(q->choices[i]), false) || !q->choices[i][strspn(q->choices[i], " ")]) { why = "bad-choices"; break; }
+        i++;
+    }
+    cJSON_Delete(o);
+    if (why) { memset(q, 0, sizeof(*q)); return why; }
+    q->count = n;
+    if (!q->from[0]) snprintf(q->from, sizeof(q->from), "An agent");
+    return NULL;
+}
+
+static bool whole(const cJSON *o, const char *name, int least, int most, int *out) {
+    const cJSON *v = cJSON_GetObjectItemCaseSensitive(o, name);
+    if (!cJSON_IsNumber(v) || !(v->valuedouble >= least && v->valuedouble <= most) || v->valuedouble != v->valueint) return false;
+    *out = v->valueint;
+    return true;
+}
+
+const char *agent_look_parse(const char *json, size_t len, bool watch, agent_look_t *l) {
+    memset(l, 0, sizeof(*l));
+    cJSON *o = json_parse(json, len);
+    char id[9];
+    unsigned client = 0;
+    const char *why = NULL;
+    if (!cJSON_IsObject(o)) why = "bad-json";
+    else if (!text(o, "from", l->from, sizeof(l->from), false)) why = "bad-from";
+    else if (!text(o, "text", l->text, sizeof(l->text), false)) why = "bad-text";
+    else if (!l->text[strspn(l->text, " ")]) why = "no-text";
+    else if (!expires(o, AGENT_ASK_EXPIRES_S, &l->expires)) why = "bad-expires";
+    else if (!text(o, "client", id, sizeof(id), false) || strspn(id, "0123456789abcdef") != strlen(id)) why = "bad-client";
+    else if (watch && !whole(o, "minutes", 1, AGENT_WATCH_MAX_MIN, &l->minutes)) why = "bad-minutes";
+    else if (watch && !whole(o, "every", AGENT_WATCH_EVERY_MIN_S, 60 * AGENT_WATCH_MAX_MIN, &l->every)) why = "bad-every";
+    cJSON_Delete(o);
+    if (why) { memset(l, 0, sizeof(*l)); return why; }
+    if (id[0]) sscanf(id, "%x", &client);
+    l->client = client;
+    if (!l->from[0]) snprintf(l->from, sizeof(l->from), "An agent");
+    return NULL;
 }
 
 const char *agent_req_parse(agent_req_kind_t kind, const char *json, size_t len, agent_req_t *r) {
@@ -27,17 +91,18 @@ const char *agent_req_parse(agent_req_kind_t kind, const char *json, size_t len,
     else if (kind != AGENT_REQ_LISTEN && !r->text[0]) why = "no-text";
     if (!why && kind == AGENT_REQ_SHOW) {
         const cJSON *s = cJSON_GetObjectItemCaseSensitive(o, "sound");
+        const cJSON *u = cJSON_GetObjectItemCaseSensitive(o, "urgent");
         if (s && !cJSON_IsBool(s)) why = "bad-sound";
-        else r->sound = cJSON_IsTrue(s);
+        else if (u && !cJSON_IsBool(u)) why = "bad-urgent";
+        r->sound = cJSON_IsTrue(s);
+        r->urgent = cJSON_IsTrue(u);
     }
     if (!why && kind == AGENT_REQ_LISTEN) {
         const cJSON *s = cJSON_GetObjectItemCaseSensitive(o, "seconds");
         if (s && (!cJSON_IsNumber(s) || s->valuedouble < 1 || s->valuedouble > AGENT_LISTEN_MAX_S)) why = "bad-seconds";
         else r->seconds = s ? s->valueint : AGENT_LISTEN_DEFAULT_S;
-        const cJSON *x = cJSON_GetObjectItemCaseSensitive(o, "expires");   // none, or 0: wait until it is answered
-        if (!why && x && (!cJSON_IsNumber(x) || x->valuedouble < 0 || x->valuedouble > AGENT_EXPIRES_MAX)) why = "bad-expires";
-        else if (!why) r->expires = x ? x->valueint : 0;
     }
+    if (!why && kind != AGENT_REQ_SAY && !expires(o, 0, &r->expires)) why = "bad-expires";   // none, or 0: no limit
     if (!why && !r->from[0]) snprintf(r->from, sizeof(r->from), "An agent");
     cJSON_Delete(o);
     return why;

@@ -1,3 +1,4 @@
+#include "esp_attr.h"
 #include "openai.h"
 #include "ai_msg.h"
 #include "audio.h"
@@ -30,7 +31,7 @@ static struct { const char *name, *key, *def; char value[96]; } cfg[] = {
 };
 #define NCFG (sizeof(cfg) / sizeof(cfg[0]))
 static bool has_key, active;
-static ai_said_t history[AI_HISTORY];
+static EXT_RAM_BSS_ATTR ai_said_t history[AI_HISTORY];
 static int history_n;
 static int64_t last_turn;
 

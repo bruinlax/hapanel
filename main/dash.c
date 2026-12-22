@@ -1,14 +1,14 @@
+#include "esp_attr.h"
+#include "stacks.h"
 #include "dash.h"
-#include "ha_auth.h"
+#include "camera_view.h"
 #include "ha_ws.h"
-#include "http_util.h"
 #include "store.h"
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include "esp_heap_caps.h"
 #include "esp_timer.h"
-#include "esp_jpeg_dec.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/semphr.h"
 #include "freertos/queue.h"
@@ -17,9 +17,8 @@
 #define MAX_ENTITIES 400
 #define CAMERA_EVERY_US (10 * 1000000LL)   // each camera on screen: a new picture every 10 s at most
 #define CAMERA_GAP_MS 1500                 // and one fetch at a time, this far apart
-#define CAMERA_MAX_BYTES (1536 * 1024)
 
-static dash_shared_t shared;
+static EXT_RAM_BSS_ATTR dash_shared_t shared;
 static SemaphoreHandle_t lock;
 static QueueHandle_t actions;
 static volatile bool reload, links_lost;
@@ -221,7 +220,16 @@ static cJSON *fetch_config(const char *board) {
 }
 
 typedef struct { cJSON *ids; } ids_t;
-static void add_id(const char *id, void *ctx) { cJSON_AddItemToArray(((ids_t *)ctx)->ids, cJSON_CreateString(id)); }
+static void add_id(const char *id, void *ctx) {
+    cJSON_AddItemToArray(((ids_t *)ctx)->ids, cJSON_CreateString(id));
+    if (strncmp(id, "camera.", 7)) return;
+    // A camera's copies for this screen, if there are any (camera_view.h): Home Assistant sends only those it has.
+    char copy[96];
+    snprintf(copy, sizeof(copy), "%s_panel", id);
+    cJSON_AddItemToArray(((ids_t *)ctx)->ids, cJSON_CreateString(copy));
+    snprintf(copy, sizeof(copy), "%s_panel_small", id);
+    cJSON_AddItemToArray(((ids_t *)ctx)->ids, cJSON_CreateString(copy));
+}
 
 typedef struct { const char *templates[DASH_MAX_MARKDOWN]; int n; } md_list_t;
 static void add_markdown(const cJSON *card, void *ctx) {
@@ -365,69 +373,6 @@ static void perform(cJSON *a) {
 }
 
 // ---------------------------------------------------------------- cameras
-// The picture, decoded with the JPEG decoder's own scaling to about the size shown, then cropped to fill w x h
-// (like the dashboard's "cover") by nearest-pixel sampling. Returns a PSRAM buffer, or NULL.
-static uint16_t *decode(const uint8_t *jpg, size_t len, int w, int h) {
-    jpeg_dec_config_t cfg = DEFAULT_JPEG_DEC_CONFIG();
-    cfg.output_type = JPEG_PIXEL_FORMAT_RGB565_LE;
-    jpeg_dec_handle_t dec = NULL;
-    jpeg_dec_io_t io = {.inbuf = (uint8_t *)jpg, .inbuf_len = len};
-    jpeg_dec_header_info_t info;
-    jpeg_error_t err = jpeg_dec_open(&cfg, &dec);
-    if (err != JPEG_ERR_OK) { printf("DASH jpeg open: %d\n", err); return NULL; }
-    err = jpeg_dec_parse_header(dec, &io, &info);
-    jpeg_dec_close(dec);
-    if (err != JPEG_ERR_OK || !info.width || !info.height) {
-        printf("DASH picture not shown: %s\n", err == JPEG_ERR_UNSUPPORT_STD ? "a progressive JPEG (only baseline is read)" : "not a JPEG");
-        return NULL;
-    }
-    // Scale so the smaller side still covers the target: multiples of 8, at most 1/8.
-    int sw = info.width, sh = info.height;
-    float k = (float)w / info.width > (float)h / info.height ? (float)w / info.width : (float)h / info.height;
-    if (k < 1) {
-        if (k < 0.125f) k = 0.125f;
-        sw = ((int)(info.width * k) + 7) & ~7;
-        sh = ((int)(info.height * k) + 7) & ~7;
-        if (sw >= info.width || sh >= info.height) sw = sh = 0;
-    } else sw = sh = 0;
-    uint16_t *full = NULL, *out = NULL;
-    for (int attempt = 0; attempt < 2 && !full; attempt++) {
-        if (attempt) sw = sh = 0;   // the decoder refused that scale: decode at full size
-        cfg.scale.width = sw; cfg.scale.height = sh;
-        if ((err = jpeg_dec_open(&cfg, &dec)) != JPEG_ERR_OK) { printf("DASH jpeg open %dx%d: %d\n", sw, sh, err); continue; }
-        io = (jpeg_dec_io_t){.inbuf = (uint8_t *)jpg, .inbuf_len = len};
-        int outlen = 0;
-        // The picture itself goes to PSRAM (a full-size one is far larger than internal RAM).
-        if ((err = jpeg_dec_parse_header(dec, &io, &info)) == JPEG_ERR_OK && (err = jpeg_dec_get_outbuf_len(dec, &outlen)) == JPEG_ERR_OK &&
-            outlen > 0 && (full = heap_caps_aligned_calloc(16, 1, outlen, MALLOC_CAP_SPIRAM)) != NULL) {
-            io.outbuf = (uint8_t *)full;
-            if ((err = jpeg_dec_process(dec, &io)) != JPEG_ERR_OK) { heap_caps_free(full); full = NULL; }
-        }
-        if (!full) printf("DASH jpeg %dx%d -> %dx%d: %d\n", info.width, info.height, sw, sh, err);
-        jpeg_dec_close(dec);
-        if (!sw) break;
-    }
-    if (!full) return NULL;
-    int fw = sw ? sw : info.width, fh = sh ? sh : info.height;
-    out = psram((size_t)w * h * 2);
-    if (out) {
-        // Cover: scale by the larger ratio, centre, crop.
-        float s = (float)fw / w < (float)fh / h ? (float)fw / w : (float)fh / h;
-        int ox = (int)((fw - w * s) / 2), oy = (int)((fh - h * s) / 2);
-        for (int y = 0; y < h; y++) {
-            int sy = oy + (int)(y * s);
-            if (sy >= fh) sy = fh - 1;
-            const uint16_t *row = full + (size_t)sy * fw;
-            for (int x = 0; x < w; x++) {
-                int sx = ox + (int)(x * s);
-                out[(size_t)y * w + x] = row[sx < fw ? sx : fw - 1];
-            }
-        }
-    }
-    heap_caps_free(full);
-    return out;
-}
-
 // One camera that is due, if any: the one on screen fetched longest ago.
 static void fetch_camera(void) {
     char entity[72] = "";
@@ -446,26 +391,20 @@ static void fetch_camera(void) {
     }
     dash_unlock();
     if (slot < 0) return;
-    char base[128], url[256];
-    char *token = malloc(1024);
-    if (!token) return;
-    bool ok = ha_auth_base(base, sizeof(base)) && ha_auth_token(token, 1024);
-    char *body = NULL;
-    size_t len = 0;
-    int status = -1;
-    if (ok) {
-        // Home Assistant scales the picture down to about this size first (a smaller download, re-encoded as a
-        // baseline JPEG, which is all the decoder reads).
-        snprintf(url, sizeof(url), "%s/api/camera_proxy/%s?width=%d&height=%d", base, entity, w, h);
-        status = http_request("GET", url, NULL, NULL, 0, token, 15000, &body, &len, CAMERA_MAX_BYTES);
+    size_t len;
+    int status;
+    uint8_t *jpg = camera_still(entity, w, h, &len, &status, false);
+    if (!jpg && camera_view_wanted()) {   // a live view was opened: it goes first
+        dash_lock();
+        shared.cameras[slot].fetched_us = 0;
+        dash_unlock();
+        return;
     }
-    memset(token, 0, 1024);
-    free(token);
     int64_t t0 = esp_timer_get_time();
-    uint16_t *px = status == 200 && len ? decode((const uint8_t *)body, len, w, h) : NULL;
-    if (status == 200) printf("DASH picture %d: %u bytes, %s %dx%d in %d ms\n", slot, (unsigned)len, px ? "shown at" : "could not decode",
-                              w, h, (int)((esp_timer_get_time() - t0) / 1000));
-    free(body);
+    uint16_t *px = jpg ? camera_decode_cover(jpg, len, w, h) : NULL;
+    if (jpg) printf("DASH picture %d: %u bytes, %s %dx%d in %d ms\n", slot, (unsigned)len, px ? "shown at" : "could not decode",
+                    w, h, (int)((esp_timer_get_time() - t0) / 1000));
+    free(jpg);
     dash_lock();
     dash_camera_t *c = &shared.cameras[slot];
     if (!strcmp(c->entity, entity) && c->w == w && c->h == h) {
@@ -475,7 +414,7 @@ static void fetch_camera(void) {
     }
     dash_unlock();
     free(px);
-    if (status != 200) printf("DASH picture %d: HTTP %d\n", slot, status);
+    if (!jpg) printf("DASH picture %d: HTTP %d\n", slot, status);
 }
 
 // ---------------------------------------------------------------- the task
@@ -483,9 +422,10 @@ static void dash_task(void *arg) {
     unsigned seen_attempts = 0;
     bool loaded = false;
     for (;;) {
+        camera_view_run();   // a live view, until it closes
         if (!ha_ws_ready()) {
             loaded = false;
-            vTaskDelay(pdMS_TO_TICKS(1000));
+            ulTaskNotifyTake(pdTRUE, pdMS_TO_TICKS(1000));
             continue;
         }
         // A new connection (or a lost subscription, or an edit in Home Assistant): load it all again.
@@ -493,7 +433,7 @@ static void dash_task(void *arg) {
             seen_attempts = ha_ws_attempts();
             links_lost = reload = false;
             loaded = load();
-            if (!loaded) { vTaskDelay(pdMS_TO_TICKS(30000)); continue; }
+            if (!loaded) { ulTaskNotifyTake(pdTRUE, pdMS_TO_TICKS(30000)); continue; }
         }
         cJSON *a = NULL;
         while (xQueueReceive(actions, &a, 0) == pdTRUE) { perform(a); cJSON_Delete(a); }
@@ -512,5 +452,5 @@ void dash_start(void) {
     actions = xQueueCreate(8, sizeof(cJSON *));
     dash_entity_t *buf = heap_caps_calloc(MAX_ENTITIES, sizeof(dash_entity_t), MALLOC_CAP_SPIRAM);
     dash_store_init(&shared.store, buf, buf ? MAX_ENTITIES : 0);
-    xTaskCreate(dash_task, "dash", 8192, NULL, 4, &task);
+    task_in_lp(dash_task, "dash", 8192, 4, &task, tskNO_AFFINITY);
 }

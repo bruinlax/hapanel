@@ -21,10 +21,12 @@ black beside it (upright photos, 4:3). Nothing is stretched, and a small picture
 ## On the display
 
 Tap at the right or swipe left for the next photo, at the left or swipe right for the one before; tap the middle for the
-buttons (previous, pause, next, list, Home). Swipe down to leave, up for the list. In the list, tap a photo to show, move or
+buttons: previous, pause, next, the clock on or off, brightness, settings (change by itself, time per photo, order, clock), list,
+Home. Pause holds this show only. Swipe down to leave, up for the list. In the list, tap a photo to show, move or
 delete it; deleting asks first.
 
-Settings > Photos has the time per photo (5 seconds to an hour), the order (as listed, or shuffled: each once, then mixed
+Settings > Photos has whether photos change by themselves (off: one stays until you swipe or tap, also in the screen saver),
+the time per photo (5 seconds to a day), the order (as listed, or shuffled: each once, then mixed
 again), the clock over the photo, its corner and size, the screen saver, and what is stored.
 
 ## Screen saver, clock and screen off
@@ -34,7 +36,7 @@ One idle time, counted from the last touch, decides everything (`photo_rest` in 
 
 1. With **Screen saver** off (as installed) nothing is new: after Settings > Panel > Clock's time the clock appears, dimmed.
 2. With a screen saver, that takes the clock's place, at its own time (**Start after**, 1 minute to 1 hour): photos, photos
-   and clock, or the clock alone. It has the clock's brightness: 60 % by day, 8 % at night (07:00 to 19:00 is day).
+   and clock, or the clock alone. It has the clock's brightness: 60 % by day, 8 % at night (07:00 to 19:00 is day), never more than your own ([APPS.md](APPS.md)).
 3. Settings > Panel > Screen off still turns the screen off at its time, whatever is on it. If that time is the shorter one,
    the screen saver never shows.
 
@@ -97,7 +99,7 @@ On the consoles that take `AGENT` commands (docs/AGENT.md), with the same keys. 
 | `AGENT PHOTOS MOVE <name> <place> [<where>]` | `OK` | its place in its store, from 0 |
 | `AGENT PHOTOS SHOW <name> [<where>]` | `OK` | now, and the screen wakes |
 | `AGENT PHOTOS START`, `STOP`, `NEXT`, `PREVIOUS`, `PAUSE`, `RESUME` | `OK` | the slideshow |
-| `AGENT PHOTOS SET <key> <value>` | `OK` | `interval` 5 to 3600, `shuffle` and `clock` on/off, `clock_position` bottom-left, bottom-right, top-left, top-right, center, `clock_size` normal/large, `saver` off, photos, photos-clock, clock, `saver_after` 60 to 7200 |
+| `AGENT PHOTOS SET <key> <value>` | `OK` | `auto`, `shuffle` and `clock` on/off, `interval` 5 to 86400, `clock_position` bottom-left, bottom-right, top-left, top-right, center, `clock_size` normal/large, `saver` off, photos, photos-clock, clock, `saver_after` 60 to 7200 |
 | `AGENT PHOTOS CARD ON`, `OFF`, `LOOK` | `OK <state>` | off, none, ready, unformatted, failed |
 
 `ERR`: `not-a-jpeg`, `damaged`, `unsupported-jpeg`, `too-large`, `bad-name`, `exists`, `full`, `no-card`, `no-photo`, `no-photos`, `unreadable`,
@@ -108,4 +110,5 @@ On the consoles that take `AGENT` commands (docs/AGENT.md), with the same keys. 
 `photo_rules` (names, JPEG check, order, the idle rules) and `photo_flash` (the store) are plain C, tested on a computer
 (`test/host/test_photos.c`, with the power cut at every step). `photo_store` puts both stores in one list, `photo_card` is the slot,
 `photo_decode` the chip's JPEG decoder, `photo_show` the show, `photos_app` the list and the settings, `photo_api` the commands.
-In the emulator: `test/emulator/emulate.sh photos|photos_store|photos_saver|photos_card OUT`.
+In the emulator: `test/emulator/emulate.sh photos|photos_store|photos_saver OUT`, and with an image built with the card slot
+`photos_card` (`CARD_FULL=1` fills it) and `photos_nocard`.

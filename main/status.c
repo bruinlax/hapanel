@@ -1,9 +1,10 @@
+#include "esp_attr.h"
 #include "status.h"
 #include <string.h>
 #include "freertos/FreeRTOS.h"
 #include "freertos/semphr.h"
 
-static status_t current;
+static EXT_RAM_BSS_ATTR status_t current;
 static SemaphoreHandle_t lock;
 
 void status_init(void) {

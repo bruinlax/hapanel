@@ -381,13 +381,21 @@ static void test_ai(void) {
 void test_dash(void);
 void test_safety(void);
 void test_agent(void);
+void test_look(void);
+void test_photos(void);
+void test_wear(void);
 void test_lvmem(void);
+void test_audio(void);
 
 int main(void) {
     test_dash();
     test_safety();
     test_agent();
+    test_look();
+    test_photos();
+    test_wear();
     test_lvmem();
+    test_audio();
     test_vad();
     test_ai();
     test_wifilist();

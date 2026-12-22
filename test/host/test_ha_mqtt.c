@@ -42,6 +42,7 @@ static void test_commands(void)
     CHECK(!parse("play", "http://", &c));
     CHECK(!parse("play", "http://example.com/a b.wav", &c));
     CHECK(parse("wake", "PRESS", &c) && c.kind == PANEL_CMD_WAKE);
+    CHECK(parse("stop", "PRESS", &c) && c.kind == PANEL_CMD_STOP);
     CHECK(parse("snapshot", NULL, &c) && c.kind == PANEL_CMD_SNAPSHOT);
     CHECK(!parse("microphone", "ON", &c));
     CHECK(!parse("listen", "ON", &c));

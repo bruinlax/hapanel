@@ -16,7 +16,7 @@ void agent_start(void);
 bool agent_command(const char *line, int fd, const uint8_t seal_key[32]);
 
 // For the screen (agent_ui.c).
-typedef enum { AGENT_SHOW_NOTHING, AGENT_SHOW_MESSAGE, AGENT_SHOW_ASK, AGENT_SHOW_RECORDING } agent_mode_t;
+typedef enum { AGENT_SHOW_NOTHING, AGENT_SHOW_MESSAGE, AGENT_SHOW_ASK, AGENT_SHOW_RECORDING, AGENT_SHOW_CHOICES, AGENT_SHOW_LOOK } agent_mode_t;
 typedef struct {
     agent_mode_t mode;
     uint32_t id;           // of the message or the listen request
@@ -36,7 +36,12 @@ void agent_dismiss(uint32_t id);
 bool agent_show_text(const char *from, const char *title, const char *text);
 int agent_clients(char *who, size_t size);   // programs connected now, and their names in a few words ("" for none)
 int agent_key_last_seen_s(const char *id);   // seconds since that assistant key was last used; -1: not since the restart
+bool agent_client_here(uint32_t id);         // that program said AGENT HERE, and is not gone
+// Seals n bytes for this session: `what` is authenticated with them. out: n + AGENT_SEAL_EXTRA bytes.
+bool agent_seal(const uint8_t key[32], const char *what, const uint8_t *in, size_t n, uint8_t *out);
 void agent_forget_key(const char *id);       // its programs are disconnected (NULL: all)
+// The mascot's face chosen with AGENT FACE (mascot_view.h), or -1. once: played once; round: changes with each request.
+int agent_face(bool *once, unsigned *round);
 bool agent_take_focus(void);
 #include "sounds.h"
 sound_t agent_sound(void);        // the notification sound (Settings > Dashboard) for a message that asks for one

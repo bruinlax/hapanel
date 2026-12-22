@@ -1,0 +1,16 @@
+{
+"parts": {
+  "shadow": {"ellipse": [0, 1, 84, 8], "color": "shadow"},
+  "foot": {"y": -17, "scale": 210, "draw": "shoe"},
+  "feet": [{"x": -18, "front_x": -18, "draw": {"flip": "$a"}}, {"x": 18, "front_x": 18, "draw": "$b"}],
+  "top": {"y": -104, "draw": ["ball", {"face_x": 14, "draw": {"mount": true}}]}
+},
+"faces": {
+  "walk": ["shadow", {"use": "feet", "with": {"a": {"face_x": {"steps": [{"keys": [[0, -6.5], [260, 6.5]]}, {"keys": [[0, 6.5], [260, -6.5]], "ease": "linear"}]}, "y": {"steps": [{"keys": [[0, 0], [130, -10], [260, 0]]}, {"keys": [[0, 0], [260, 0]]}]}, "draw": "foot"}, "b": {"face_x": {"steps": [{"keys": [[0, 6.5], [260, -6.5]], "ease": "linear"}, {"keys": [[0, -6.5], [260, 6.5]]}]}, "y": {"steps": [{"keys": [[0, 0], [260, 0]]}, {"keys": [[0, 0], [130, -10], [260, 0]]}]}, "draw": "foot"}}}, {"roll": {"keys": [[0, 0], [130, 3.5], [390, -3.5], [520, 0]]}, "y": {"times": 2, "do": {"keys": [[0, 0], [130, -5], [260, 0]]}}, "draw": "top"}]
+},
+"scenes": {
+  "stand": {"ms": 1000, "draw": ["shadow", {"use": "feet", "with": {"a": "foot", "b": "foot"}}, "top"]},
+  "foot_tap": ["shadow", {"use": "feet", "with": {"a": "foot", "b": {"y": {"keys": [[0, 0], [90, -9], [180, 0], [270, -9], [360, 0], [900, 0]]}, "draw": "foot"}}}, "top"],
+  "stamp": ["shadow", {"use": "feet", "with": {"a": {"y": {"steps": [{"keys": [[0, 0], [90, -17], [170, 0]]}, {"keys": [[0, 0], [170, 0]]}]}, "draw": "foot"}, "b": {"y": {"steps": [{"keys": [[0, 0], [170, 0]]}, {"keys": [[0, 0], [90, -17], [170, 0]]}]}, "draw": "foot"}}}, {"roll": {"keys": [[0, 0], [85, 2.6], [255, -2.6], [340, 0]]}, "y": {"times": 2, "do": {"keys": [[0, 0], [85, -3], [170, 0]]}}, "draw": "top"}]
+}
+}

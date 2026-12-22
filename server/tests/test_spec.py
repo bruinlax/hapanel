@@ -32,6 +32,7 @@ def test_commands_match_the_firmware_rules():
     assert p("play", "https://example.com/a.wav") and p("play", "ftp://example.com/a.wav") is None
     assert p("play", "http://example.com/a b.wav") is None
     assert p("wake", "PRESS") and p("snapshot", None)
+    assert p("stop", "PRESS")
     assert p("microphone", "ON") is None and p("listen", "ON") is None
 
 

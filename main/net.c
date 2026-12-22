@@ -1,3 +1,4 @@
+#include "esp_attr.h"
 #include "net.h"
 #include "board.h"
 #include "status.h"
@@ -12,6 +13,7 @@
 #include "esp_random.h"
 #include "esp_mac.h"
 #include "esp_eth.h"
+#include "esp_heap_caps.h"
 #include "esp_eth_phy_ip101.h"
 #include "esp_hosted.h"
 #include "freertos/FreeRTOS.h"
@@ -32,11 +34,11 @@ static volatile int last_reason;
 static volatile TickType_t associated_at;   // when the station joined (0: not joined)
 static char wifi_state[48] = "starting";
 static SemaphoreHandle_t creds_changed, lock;
-static wl_list_t saved;                    // saved networks, most recent first (NVS "wsaved")
+static EXT_RAM_BSS_ATTR wl_list_t saved;                    // saved networks, most recent first (NVS "wsaved")
 // A network chosen on screen (or on the web page / USB console): tried, kept only if it works.
 static struct { bool pending, direct; char ssid[33], pass[65]; } want;
 static net_join_t join_result = {.state = NET_JOIN_IDLE};
-static wl_seen_t scan_list[SCAN_MAX];
+static EXT_RAM_BSS_ATTR wl_seen_t scan_list[SCAN_MAX];
 static size_t scan_count;
 static volatile bool scan_wanted;
 static volatile int scan_done;
@@ -82,6 +84,13 @@ static void publish(net_state_t st) {
     status_done();
 }
 
+// The way out: the cable once it has an address, else Wi-Fi. esp_netif alone would choose a cable that is only plugged
+// in (a switch without DHCP): it asks whether an interface is up, not whether it has an address.
+static void choose_route(void) {
+    esp_netif_t *n = eth_ip ? eth_netif : got_ip ? sta : NULL;
+    if (n) esp_netif_set_default_netif(n);
+}
+
 static void on_event(void *arg, esp_event_base_t base, int32_t id, void *data) {
     if (base == WIFI_EVENT && id == WIFI_EVENT_STA_CONNECTED) {
         associated_at = xTaskGetTickCount();
@@ -105,6 +114,15 @@ static void on_event(void *arg, esp_event_base_t base, int32_t id, void *data) {
     } else if (base == ESP_HOSTED_EVENT && id == ESP_HOSTED_EVENT_TRANSPORT_FAILURE) {
         link_failed = true;
     }
+    if (base == IP_EVENT || base == ETH_EVENT || base == WIFI_EVENT) choose_route();
+}
+
+// A received packet moves to PSRAM, as CONFIG_LWIP_L2_TO_L3_COPY does for Wi-Fi: the driver's buffers are internal RAM,
+// and a burst of live video waiting for its reader would take 30 KB of it.
+static esp_err_t eth_in(esp_eth_handle_t eth, uint8_t *buffer, uint32_t len, void *netif) {
+    uint8_t *copy = heap_caps_malloc(len, MALLOC_CAP_SPIRAM);
+    if (copy) { memcpy(copy, buffer, len); free(buffer); }
+    return esp_netif_receive(netif, copy ? copy : buffer, len, NULL);   // freed with free() in the end
 }
 
 // Ethernet is optional: any failure leaves Wi-Fi and everything else running.
@@ -132,11 +150,11 @@ static void eth_start(void) {
         return;
     }
     esp_netif_inherent_config_t inherent = ESP_NETIF_INHERENT_DEFAULT_ETH();
-    inherent.route_prio = 200;   // a wired link with an address becomes the default route
     esp_netif_config_t ncfg = {.base = &inherent, .stack = ESP_NETIF_NETSTACK_DEFAULT_ETH};
     eth_netif = esp_netif_new(&ncfg);
     void *glue = esp_eth_new_netif_glue(eth);
-    if (!eth_netif || !glue || esp_netif_attach(eth_netif, glue) != ESP_OK || esp_eth_start(eth) != ESP_OK)
+    if (!eth_netif || !glue || esp_netif_attach(eth_netif, glue) != ESP_OK ||
+        esp_eth_update_input_path(eth, eth_in, eth_netif) != ESP_OK || esp_eth_start(eth) != ESP_OK)
         printf("NET ethernet start failed\n");
 }
 
@@ -300,17 +318,28 @@ static bool do_scan(void) {
     return true;
 }
 
-static void start_setup_hotspot(void) {
-    if (setup_mode) return;
+void hosted_rpc_fresh(void); void hosted_link_restarted(void);   // hosted_rpc.c
+void net_hosted_out_of_step(void) { link_failed = true; }   // hosted_rpc.c
+
+// Its name and password, given to the co-processor before the radio starts: a hotspot that starts first and is named
+// after is open, under a default name, in between.
+static esp_err_t name_setup_hotspot(void) {
     wifi_config_t c = {0};
     snprintf((char *)c.ap.ssid, sizeof(c.ap.ssid), "%s", ap_name);
     snprintf((char *)c.ap.password, sizeof(c.ap.password), "%s", ap_key);
     c.ap.authmode = WIFI_AUTH_WPA2_PSK; c.ap.max_connection = 2; c.ap.channel = 1;
-    if (esp_wifi_set_mode(WIFI_MODE_APSTA) == ESP_OK && esp_wifi_set_config(WIFI_IF_AP, &c) == ESP_OK) {
+    esp_err_t err = esp_wifi_set_mode(WIFI_MODE_APSTA);   // the config is refused in station mode
+    if (err == ESP_OK) err = esp_wifi_set_config(WIFI_IF_AP, &c);
+    memset(&c, 0, sizeof(c));
+    return err;
+}
+
+static void start_setup_hotspot(void) {
+    if (setup_mode) return;
+    if (esp_wifi_set_mode(WIFI_MODE_APSTA) == ESP_OK) {
         setup_mode = true;
         printf("NET setup hotspot %s at 192.168.4.1\n", ap_name);
     } else printf("NET setup hotspot failed\n");
-    memset(&c, 0, sizeof(c));
 }
 
 static void stop_setup_hotspot(void) {
@@ -337,13 +366,19 @@ static void join(void) {
 // known network, and open the setup hotspot when there is none or it cannot be joined.
 static void wifi_task(void *arg) {
     int backoff = RETRY_MIN_S;
+    // A network chosen on the screen, being tried; it goes on when the link to the co-processor restarts meanwhile.
+    bool trying = false;
+    TickType_t try_since = 0;
+    char prev_ssid[33] = "", prev_pass[65] = "";
     for (;;) {
+        hosted_rpc_fresh();
         link_failed = false; got_ip = false; setup_mode = false;
         snprintf(wifi_state, sizeof(wifi_state), "starting");
         publish(NET_STARTING);
         wifi_init_config_t init = WIFI_INIT_CONFIG_DEFAULT();
         esp_err_t err = esp_wifi_init(&init);   // resets and probes the C6; fails within seconds if it is absent
         if (err == ESP_OK) err = esp_wifi_set_storage(WIFI_STORAGE_RAM);
+        if (err == ESP_OK) err = name_setup_hotspot();
         if (err == ESP_OK) err = esp_wifi_set_mode(WIFI_MODE_STA);
         if (err == ESP_OK) err = esp_wifi_start();
         if (err != ESP_OK) {
@@ -358,11 +393,8 @@ static void wifi_task(void *arg) {
         }
         backoff = RETRY_MIN_S;
         int retry = RETRY_MIN_S;
-        TickType_t since = xTaskGetTickCount(), next_try = 0;
+        TickType_t since = xTaskGetTickCount(), next_try = 0, asked = since;
         bool was_connected = false;
-        bool trying = false;
-        TickType_t try_since = 0;
-        char prev_ssid[33] = "", prev_pass[65] = "";
         if (!ssid[0]) start_setup_hotspot(); else join();
         while (!link_failed) {
             if (xSemaphoreTake(creds_changed, pdMS_TO_TICKS(500)) == pdTRUE) {
@@ -410,6 +442,9 @@ static void wifi_task(void *arg) {
                 continue;
             }
             if (was_connected) { was_connected = false; printf("NET wifi lost (reason %d)\n", last_reason); }
+            // Not connected: nothing else asks the C6 anything while joining, so ask here, or a link that stands still
+            // would go unnoticed (hosted_rpc.c counts the requests without an answer).
+            if (now - asked > pdMS_TO_TICKS(5000)) { wifi_mode_t mode; esp_wifi_get_mode(&mode); asked = xTaskGetTickCount(); }
             // A network chosen on screen that does not work: say why, and go back to the one before.
             bool refused = disconnected && last_reason != WIFI_REASON_ASSOC_LEAVE;
             if (trying && (refused || now - try_since > pdMS_TO_TICKS(TRY_TIMEOUT_S * 1000))) {
@@ -461,6 +496,7 @@ static void wifi_task(void *arg) {
             publish(setup_mode ? NET_SETUP : ssid[0] ? NET_CONNECTING : NET_SETUP);
         }
         printf("NET wifi co-processor link lost; restarting it\n");
+        hosted_link_restarted();
         got_ip = false; setup_mode = false;
         esp_wifi_stop(); esp_wifi_deinit();
         esp_hosted_deinit(); esp_hosted_init();

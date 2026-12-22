@@ -74,12 +74,18 @@ option is an icon fetched on demand and rendered from the SVG path.
 
 ## Music and other audio formats
 
-`PLAY` handles WAV (PCM 16-bit, any common rate, resampled to 16 kHz). For more:
+Built: the codec runs at 48 kHz; `PLAY` takes WAV or MP3 (minimp3, about 17 KB of flash; Espressif's
+`esp_audio_codec` was measured at about 56 KB for MP3 alone) and decodes as it downloads into a 1.5 s ring in PSRAM;
+`STOP` and the MQTT `stop` command end it. The microphone is decimated to 16 kHz through a 72-tap anti-alias filter.
+Still to do:
 
-- **MP3/AAC/FLAC**: add Espressif's `esp_audio_codec` (software decoders, about 100 to 200 KB of flash) and pick a
-  decoder by `Content-Type`. Home Assistant's own TTS can stay WAV.
-- **Better sound**: run the I2S output at 44.1 or 48 kHz for music and keep 16 kHz for the microphone. The ES8311
-  needs a sample-rate change between the two, or separate TX and RX clocks.
+- **A better resampler**: WAV and MP3 at 44.1 or 22.05 kHz reach 48 kHz by linear interpolation, which softens the
+  top octave a little (about -3 dB at 15 kHz from 44.1 kHz). A polyphase filter would fix that.
+- **Talking over music**: the wake word is ignored while something plays (the microphone hears the speaker). Echo
+  cancellation (ESP-SR's AFE) would let "Jarvis" interrupt a song.
+- **AAC and FLAC**, if a source needs them; internet radio (reconnects, ICY metadata).
+- **An external amplifier**: a second I2S output on free header pins for a bigger speaker (a PCM5102A DAC and a
+  TPA3118 amplifier, or a MAX98357A, need no setup over I2C).
 - **A media player in Home Assistant**: let Home Assistant play to the panel. The simplest route is to implement the
   ESPHome native API's media player. The cleaner route is to expose a small HTTP "play this URL" endpoint and a
   custom integration. Either is real work. Streams (internet radio) also need buffering and reconnects.
@@ -103,10 +109,10 @@ Built as an optional, off-by-default feature; see `TAILSCALE.md` for what works,
 
 ## Flash room
 
-The 0.10.0 image is 2.93 MB. It must also fit the 3 MB factory slot (a blank board, the bench image and the emulator
-start from it), which leaves about 215 KB; `tools/build.sh` fails when an image is larger. The update slots are 6 MB.
-Before something big goes in (the camera, more fonts or icons), make room: a larger factory slot needs a new partition
-table, which only a cable flash can write, or something has to come out.
+The app may be 6 MB, the size of an update slot. The 3 MB factory slot holds a second build of the same sources without
+the wake word and without faces of your own (`HAPANEL_SLIM`, 2.33 MB with 0.14.7, against 3.13 MB). `tools/build.sh` fails when
+either is too large. When the factory image gets too big, leave more out of it with `HAPANEL_SLIM`; keep setup, updates,
+`GOBACK`, Tailscale and Home Assistant, so that a display that falls back to it can still be reached.
 
 ## Publishing
 
@@ -117,17 +123,15 @@ and publishes nothing.
 
 ## Next: the Dashboard and its assistants
 
-Nothing in this section is built yet (docs/AGENT.md is what is). The assistants' side stays small on purpose: a **message
-box** (`notify`) and an **input box** (`ask`, below), and little else. No layouts, no apps sent from a computer. What an
+Not built yet, except where it says so (docs/AGENT.md is what is). The assistants' side stays small on purpose: a **message
+box** (`notify`) and an **input box** (`ask`), and little else. No layouts, no apps sent from a computer. What an
 assistant puts on the screen lives in memory only and is gone after a restart.
 
-### Input box: a question with answers to pick
+### Input box: answer by voice
 
-`ask(question, choices, allow_voice=True)`: the panel shows the question with a button for each choice (up to 6), and an
-**Answer by voice** button. A tap returns that choice. Answer by voice records until a pause, as `listen` does after
-Allow, and returns the words; the tap on that button is the consent, so it needs no second Allow. It closes after a time
-the assistant sets (by default 2 minutes) and returns "expired". The panel: a new `AGENT ASK` taking `choices`, and a
-screen in `agent_ui.c` laid out like the listen prompt. One question at a time, as now.
+`ask(question, choices, allow_voice=True)` and `AGENT ASK` are built for touch (docs/AGENT.md, A question with choices). Not
+yet: the **Answer by voice** button. `ask` accepts `allow_voice`, and the panel does not offer it. It would record until a
+pause, as `listen` does after Allow, and return the words; the tap on that button is the consent, so it needs no second Allow.
 
 ### Maybe: one picture in a message
 
@@ -138,6 +142,14 @@ fetches from the internet itself. It decodes JPEG already, for Home Assistant's 
 ### The wake word for assistants
 
 "Jarvis" answered by a connected assistant: docs/VOICE.md, Next.
+
+### The camera
+
+`look`, `watch` and "Show the assistant something" are built (docs/AGENT.md, Camera). Later:
+
+- A Camera app of its own on Home: the live picture and a shutter, without an assistant.
+- Saving pictures: on the panel for a while, or to a computer, chosen each time.
+- The sensor's full 1920 x 1080 for `look` (its registers are published, but not tried on this board), and other focus distances.
 
 ### Smaller
 

@@ -9,7 +9,7 @@
 #define C_TEXT 0xeef2f6
 #define C_DIM 0x8b97a4
 #define TILE 184
-#define TILE_GAP 96
+#define TILE_GAP (APP_COUNT > 3 ? 56 : 96)   // room for five
 #define MAX_TILES 5
 
 static lv_obj_t *home, *note[MAX_TILES];

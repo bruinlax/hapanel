@@ -14,6 +14,38 @@ static agent_req_t r;
 static const char *parse(agent_req_kind_t k, const char *json) { return agent_req_parse(k, json, strlen(json), &r); }
 static bool refused(agent_req_kind_t k, const char *json, const char *want) { const char *w = parse(k, json); return w && !strcmp(w, want); }
 
+static agent_question_t q;
+static const char *question(const char *json) { return agent_question_parse(json, strlen(json), &q); }
+static bool no_question(const char *json, const char *want) { const char *w = question(json); return w && !strcmp(w, want) && !q.count && !q.text[0]; }
+
+static void test_question(void) {   // AGENT ASK
+    CHECK(!question("{\"from\":\"Claude\",\"text\":\"Lunch?\",\"choices\":[\"Pizza\",\"Salad\",\"Skip it\"],\"expires\":0}"));
+    CHECK(q.count == 3 && !strcmp(q.choices[0], "Pizza") && !strcmp(q.choices[2], "Skip it") && !q.expires && !strcmp(q.from, "Claude"));
+    CHECK(!question("{\"text\":\"x\",\"choices\":[\"1\",\"2\",\"3\",\"4\",\"5\",\"6\"]}") && q.count == 6 && q.expires == AGENT_ASK_EXPIRES_S);
+    CHECK(!strcmp(q.from, "An agent"));
+    static const char *const bad[] = {"[\"1\"]", "[]", "[\"1\",\"2\",\"3\",\"4\",\"5\",\"6\",\"7\"]", "[\"1\",2]", "[\"1\",null]", "[\"1\",\"\"]",
+                                      "[\"1\",\"  \"]", "[\"1\",\"a\\nb\"]", "{\"a\":\"1\",\"b\":\"2\"}", "\"12\"", "[[\"1\"],[\"2\"]]"};
+    char json[700], big[AGENT_ASK_MAX + 2];
+    for (size_t i = 0; i < sizeof(bad) / sizeof(bad[0]); i++) {
+        snprintf(json, sizeof(json), "{\"text\":\"x\",\"choices\":%s}", bad[i]);
+        CHECK(no_question(json, "bad-choices"));
+    }
+    CHECK(no_question("{\"text\":\"x\"}", "bad-choices"));
+    CHECK(no_question("{\"choices\":[\"1\",\"2\"]}", "no-text") && no_question("[]", "bad-json") && no_question("{", "bad-json"));
+    CHECK(no_question("{\"text\":\"a\\nb\",\"choices\":[\"1\",\"2\"]}", "bad-text"));
+    CHECK(no_question("{\"text\":\"x\",\"choices\":[\"1\",\"2\"],\"expires\":86401}", "bad-expires"));
+    CHECK(no_question("{\"text\":\"x\",\"choices\":[\"1\",\"2\"],\"expires\":\"9\"}", "bad-expires"));
+    for (int over = 0; over < 2; over++) {   // the longest that fits, and one more
+        memset(big, 'W', sizeof(big));
+        big[AGENT_ASK_MAX + over] = 0;
+        snprintf(json, sizeof(json), "{\"text\":\"%s\",\"choices\":[\"1\",\"2\"]}", big);
+        CHECK(over ? no_question(json, "bad-text") : !question(json) && strlen(q.text) == AGENT_ASK_MAX);
+        big[AGENT_CHOICE_MAX + over] = 0;
+        snprintf(json, sizeof(json), "{\"text\":\"x\",\"choices\":[\"1\",\"%s\"]}", big);
+        CHECK(over ? no_question(json, "bad-choices") : !question(json) && strlen(q.choices[1]) == AGENT_CHOICE_MAX);
+    }
+}
+
 void test_agent(void) {
     CHECK(!parse(AGENT_REQ_SHOW, "{\"from\":\"Claude\",\"title\":\"T\",\"text\":\"# a\\n- b\"}"));
     CHECK(!strcmp(r.from, "Claude") && !strcmp(r.title, "T") && !strcmp(r.text, "# a\n- b"));
@@ -36,6 +68,13 @@ void test_agent(void) {
     CHECK(refused(AGENT_REQ_SAY, big, "bad-text"));
     strcpy(big + n + AGENT_TEXT_MAX, "x\"}");
     CHECK(refused(AGENT_REQ_SHOW, big, "bad-text"));
+
+    CHECK(!parse(AGENT_REQ_SHOW, "{\"text\":\"a\",\"expires\":5}") && r.expires == 5);
+    CHECK(!parse(AGENT_REQ_SHOW, "{\"text\":\"a\"}") && r.expires == 0);
+    CHECK(refused(AGENT_REQ_SHOW, "{\"text\":\"a\",\"expires\":-1}", "bad-expires"));
+    CHECK(!parse(AGENT_REQ_LISTEN, "{\"expires\":86400}") && r.expires == 86400);
+    CHECK(refused(AGENT_REQ_LISTEN, "{\"expires\":86401}", "bad-expires"));
+    test_question();
 
     uint32_t a, b;
     CHECK(agent_two_numbers("0 4096", &a, &b) && a == 0 && b == 4096);

@@ -9,7 +9,8 @@
     {"name": "brightness", "payload": "int", "min": 0, "max": 100, "what": "screen brightness in percent"},
     {"name": "volume", "payload": "int", "min": 0, "max": 100, "what": "speaker volume in percent"},
     {"name": "say", "payload": "text", "max": 200, "what": "speak this text through Home Assistant's text to speech"},
-    {"name": "play", "payload": "url", "max": 300, "what": "play a sound from an http(s) URL"},
+    {"name": "play", "payload": "url", "max": 300, "what": "play a WAV or MP3 from an http(s) URL"},
+    {"name": "stop", "payload": "none", "what": "stop whatever the speaker plays"},
     {"name": "wake", "payload": "none", "what": "wake the screen as if touched"},
     {"name": "snapshot", "payload": "none", "what": "send one camera picture (only while the camera is allowed in Settings)"}
   ],
@@ -25,6 +26,7 @@
     {"key": "screen", "platform": "light", "name": "Screen", "icon": "mdi:tablet", "command": "screen", "state_field": "screen", "brightness_command": "brightness", "brightness_field": "brightness"},
     {"key": "volume", "platform": "number", "name": "Volume", "icon": "mdi:volume-high", "command": "volume", "state_field": "volume", "min": 0, "max": 100, "unit": "%"},
     {"key": "say", "platform": "notify", "name": "Say", "icon": "mdi:account-voice", "command": "say"},
+    {"key": "stop", "platform": "button", "name": "Stop sound", "icon": "mdi:stop", "command": "stop"},
     {"key": "wake", "platform": "button", "name": "Wake screen", "icon": "mdi:gesture-tap", "command": "wake"},
     {"key": "snapshot", "platform": "button", "name": "Take picture", "icon": "mdi:camera", "command": "snapshot", "only_with_camera": true},
     {"key": "camera", "platform": "camera", "name": "Camera", "image": "camera", "only_with_camera": true}

@@ -3,6 +3,7 @@
 #include "esp_timer.h"
 #include "agent_ui.h"
 #include "home_ui.h"
+#include "photos_app.h"
 #include "privacy.h"
 #include "voice_ui.h"
 #include "app.h"
@@ -59,21 +60,30 @@ void ui_open(ui_app_t a) {
     const app_t *def = app_get(a);
     if (def && !def->screen) { settings_open(APP_SETTINGS); return; }
     app = a;
+    if (def && def->opening) def->opening();
     settings_left();
     lv_screen_load(ui_main_screen());
-    printf("UI open %s\n", a == APP_HOME ? "home" : a == APP_DASHBOARD ? "dashboard" : "ha");
+    printf("UI open %s\n", a == APP_HOME ? "home" : a == APP_DASHBOARD ? "dashboard" : a == APP_PHOTOS ? "photos" : "ha");
 }
 // From outside (an assistant): the app comes to the front, the screen wakes. A message or prompt on the screen stays;
 // it closes to that app.
 void ui_focus(ui_app_t a) {
     screen_wake();
-    if (agent_ui_screen() && lv_screen_active() == agent_ui_screen()) { app = a; settings_left(); return; }
+    if (agent_ui_screen() && lv_screen_active() == agent_ui_screen()) {
+        app = a;
+        if (app_get(a) && app_get(a)->opening) app_get(a)->opening();
+        settings_left();
+        return;
+    }
     ui_open(a);
 }
 bool ui_open_named(const char *n) {
     if (!strcmp(n, "home")) ui_open(APP_HOME);
     else if (!strcmp(n, "dashboard")) ui_open(APP_DASHBOARD);
     else if (!strcmp(n, "ha")) ui_open(APP_HA);
+    else if (!strcmp(n, "photos")) ui_open(APP_PHOTOS);
+    else if (!strcmp(n, "photos list")) photos_list_open();
+    else if (!strcmp(n, "settings photos")) settings_open(APP_PHOTOS);
     else if (!strcmp(n, "settings") || !strcmp(n, "settings panel")) settings_open(APP_SETTINGS);
     else if (!strcmp(n, "settings dashboard")) settings_open(APP_DASHBOARD);
     else if (!strcmp(n, "settings ha")) settings_open(APP_HA);
@@ -84,11 +94,21 @@ bool ui_open_named(const char *n) {
 lv_obj_t *ui_status_screen(void) { return main_scr; }
 
 bool ui_touch_is_remote(void) { return lv_indev_active() == tap_indev && !tap_usb; }
-void ui_tap(int x, int y, bool usb) { tap_usb = usb; tap_x = x; tap_y = y; tap_until = esp_timer_get_time() + 150000; }
+static volatile int tap_dx, tap_dy, tap_reads;   // reads: a slow screen (the emulator) still sees every touch
+#define SWIPE_READS 8
+static void touch(int x, int y, int dx, int dy) {
+    tap_x = x; tap_y = y; tap_dx = dx; tap_dy = dy;
+    tap_until = esp_timer_get_time() + 150000;
+    tap_reads = dx || dy ? SWIPE_READS : 1;
+}
+void ui_tap(int x, int y, bool usb) { tap_usb = usb; touch(x, y, 0, 0); }
+void ui_swipe(int x, int y, int to_x, int to_y) { tap_usb = true; touch(x, y, to_x - x, to_y - y); }
 
 static void tap_read(lv_indev_t *indev, lv_indev_data_t *data) {
-    data->point.x = tap_x; data->point.y = tap_y;
-    data->state = esp_timer_get_time() < tap_until ? LV_INDEV_STATE_PRESSED : LV_INDEV_STATE_RELEASED;
+    int left = tap_reads;
+    data->point.x = tap_x + tap_dx * (SWIPE_READS - left) / SWIPE_READS; data->point.y = tap_y + tap_dy * (SWIPE_READS - left) / SWIPE_READS;
+    data->state = left > 0 || esp_timer_get_time() < tap_until ? LV_INDEV_STATE_PRESSED : LV_INDEV_STATE_RELEASED;
+    if (left > 0) tap_reads = left - 1;
 }
 
 bool ui_ready(void) { return ready; }

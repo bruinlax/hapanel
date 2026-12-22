@@ -1,0 +1,130 @@
+diff --git a/include/microlink_internal.h b/include/microlink_internal.h
+index 01285be..3b614e0 100644
+--- a/include/microlink_internal.h
++++ b/include/microlink_internal.h
+@@ -612,6 +612,7 @@ struct microlink_s {
+     ml_derp_region_t derp_regions[ML_MAX_DERP_REGIONS];
+     uint8_t derp_region_count;
+     uint16_t derp_home_region;      /* Our PreferredDERP region */
++    uint16_t derp_announced_region; /* the one last sent to the control server */
+ 
+     /* Key expiry (parsed from MapResponse self-node) */
+     int64_t key_expiry_epoch;       /* Unix epoch seconds, 0 = no expiry */
+diff --git a/src/ml_coord.c b/src/ml_coord.c
+index 647d21e..4e9d19d 100644
+--- a/src/ml_coord.c
++++ b/src/ml_coord.c
+@@ -1055,7 +1055,8 @@ static void add_hostinfo(microlink_t *ml, cJSON *root) {
+ 
+     cJSON *netinfo = cJSON_CreateObject();
+     if (netinfo) {
+-        cJSON_AddNumberToObject(netinfo, "PreferredDERP", ML_DERP_REGION);
++        ml->derp_announced_region = ml->derp_home_region ? ml->derp_home_region : ML_DERP_REGION;
++        cJSON_AddNumberToObject(netinfo, "PreferredDERP", ml->derp_announced_region);
+         if (ml->stun_nat_checked) {
+             cJSON_AddBoolToObject(netinfo, "MappingVariesByDestIP", ml->nat_mapping_varies);
+         }
+@@ -1411,27 +1412,8 @@ static int do_register(microlink_t *ml, ml_noise_state_t *noise) {
+                 }
+             }
+         }
+-        /* Parse self-node DERP region — try modern HomeDERP (int) first,
+-         * then fall back to legacy DERP string (format: "127.3.3.40:REGION") */
+-        cJSON *home_derp = cJSON_GetObjectItem(node, "HomeDERP");
+-        if (home_derp && cJSON_IsNumber(home_derp) && home_derp->valueint > 0) {
+-            ml->derp_home_region = (uint16_t)home_derp->valueint;
+-            ESP_LOGI(TAG, "Home DERP region: %d (from server, HomeDERP)", ml->derp_home_region);
+-        } else {
+-            cJSON *self_derp = cJSON_GetObjectItem(node, "DERP");
+-            if (self_derp && self_derp->valuestring) {
+-                ESP_LOGI(TAG, "Self-Node DERP: %s", self_derp->valuestring);
+-                const char *colon = strrchr(self_derp->valuestring, ':');
+-                if (colon) {
+-                    int region = atoi(colon + 1);
+-                    if (region > 0) {
+-                        ml->derp_home_region = (uint16_t)region;
+-                        ESP_LOGI(TAG, "Home DERP region: %d (from server, legacy DERP)", region);
+-                    }
+-                }
+-            }
+-        }
+-        /* Fallback: if server didn't assign a DERP region, use our configured default */
++        /* Our home region is the configured one until the DERPMap says it has none such
++         * (parse_derp_map_from_map). Node.HomeDERP only echoes an earlier announcement. */
+         if (ml->derp_home_region == 0) {
+             ml->derp_home_region = ML_DERP_REGION;
+             ESP_LOGI(TAG, "Home DERP region: %d (default)", ML_DERP_REGION);
+@@ -1874,27 +1856,8 @@ static void parse_self_node_from_map(microlink_t *ml, cJSON *map_json) {
+             }
+         }
+     }
+-    /* Parse self-node DERP region — try modern HomeDERP (int) first,
+-     * then fall back to legacy DERP string (format: "127.3.3.40:REGION") */
+-    cJSON *home_derp = cJSON_GetObjectItem(node, "HomeDERP");
+-    if (home_derp && cJSON_IsNumber(home_derp) && home_derp->valueint > 0) {
+-        ml->derp_home_region = (uint16_t)home_derp->valueint;
+-        ESP_LOGI(TAG, "Home DERP region: %d (from server, HomeDERP)", ml->derp_home_region);
+-    } else {
+-        cJSON *self_derp = cJSON_GetObjectItem(node, "DERP");
+-        if (self_derp && self_derp->valuestring) {
+-            ESP_LOGI(TAG, "Self-Node DERP: %s", self_derp->valuestring);
+-            const char *colon = strrchr(self_derp->valuestring, ':');
+-            if (colon) {
+-                int region = atoi(colon + 1);
+-                if (region > 0) {
+-                    ml->derp_home_region = (uint16_t)region;
+-                    ESP_LOGI(TAG, "Home DERP region: %d (from server, legacy DERP)", region);
+-                }
+-            }
+-        }
+-    }
+-    /* Fallback: if server didn't assign a DERP region, use our configured default */
++    /* Our home region is the configured one until the DERPMap says it has none such
++     * (parse_derp_map_from_map). Node.HomeDERP only echoes an earlier announcement. */
+     if (ml->derp_home_region == 0) {
+         ml->derp_home_region = ML_DERP_REGION;
+         ESP_LOGI(TAG, "Home DERP region: %d (default)", ML_DERP_REGION);
+@@ -2025,6 +1988,20 @@ static void parse_derp_map_from_map(microlink_t *ml, cJSON *map_json) {
+         ml->derp_region_count++;
+     }
+     ESP_LOGI(TAG, "DERPMap: parsed %d regions", ml->derp_region_count);
++
++    /* The home region must be one the server offers: the configured one, else
++     * the first that can be used (a server with only its own relay, such as
++     * Headscale's region 999). It is announced, so that peers find us there. */
++    uint16_t home = 0;
++    for (int i = 0; i < ml->derp_region_count; i++) {
++        const ml_derp_region_t *r = &ml->derp_regions[i];
++        bool relays = false;
++        for (int j = 0; j < r->node_count; j++) relays |= !r->nodes[j].stun_only && r->nodes[j].hostname[0];
++        if (!relays) continue;
++        if (r->region_id == ML_DERP_REGION) { home = r->region_id; break; }
++        if (!home && !r->avoid) home = r->region_id;
++    }
++    if (home) ml->derp_home_region = home;
+ }
+ 
+ /* MapResponse bodies are a 4-byte length (little-endian; big-endian also
+@@ -2869,7 +2846,8 @@ static int do_read_initial_netmap(microlink_t *ml, ml_noise_state_t *noise) {
+  * Uses H2 stream 7. Response body is discarded (only HTTP status matters).
+  * Returns 0 on success, -1 on send failure. */
+ static int do_send_endpoint_update(microlink_t *ml, ml_noise_state_t *noise) {
+-    if (ml->stun_public_ip == 0 && !ml->stun_has_ipv6) {
++    if (ml->stun_public_ip == 0 && !ml->stun_has_ipv6 &&
++        ml->derp_announced_region == ml->derp_home_region) {
+         ESP_LOGD(TAG, "No STUN endpoints yet, skipping endpoint update");
+         return 0;  /* Nothing to send */
+     }
+@@ -3233,8 +3211,10 @@ void ml_coord_task(void *arg) {
+             }
+ 
+             /* Send initial endpoint update if STUN already completed.
+-             * (STUN runs concurrently and may have results by now.) */
+-            if (ml->stun_public_ip != 0 || ml->stun_has_ipv6) {
++             * (STUN runs concurrently and may have results by now.) Also when
++             * the DERPMap just changed our home region. */
++            if (ml->stun_public_ip != 0 || ml->stun_has_ipv6 ||
++                ml->derp_announced_region != ml->derp_home_region) {
+                 do_send_endpoint_update(ml, &noise);
+             }
+ 

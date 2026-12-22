@@ -1,0 +1,12 @@
+# MicroLink's table of pending probes (12 KB with 64 peers) in PSRAM. Only its own task uses it, never an interrupt.
+[scheme:tailnet_bss_psram]
+entries:
+    bss -> extern_ram
+
+[mapping:tailnet_microlink]
+archive: libmicrolink.a
+entries:
+    if SPIRAM_ALLOW_BSS_SEG_EXTERNAL_MEMORY = y:
+        ml_wg_mgr:pending_probes (tailnet_bss_psram)
+    else:
+        * (default)

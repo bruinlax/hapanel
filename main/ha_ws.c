@@ -1,3 +1,4 @@
+#include "stacks.h"
 #include "ha_ws.h"
 #include "tailnet.h"
 #include "ha_ws_table.h"
@@ -264,7 +265,7 @@ ha_wait_t ha_ws_waiting(void) {
 static void ws_task(void *arg) {
     int backoff = 2;
     char *token = malloc(1024);
-    if (!token) { printf("HA websocket: no memory\n"); vTaskDelete(NULL); return; }
+    if (!token) { printf("HA websocket: no memory\n"); vTaskSuspend(NULL); }
     for (;;) {
         xEventGroupClearBits(events, EV_RECONNECT);
         char base_url[128], uri[160];
@@ -351,5 +352,5 @@ void ha_ws_start(void) {
     events = xEventGroupCreate();
     rx = heap_caps_malloc(MAX_MESSAGE, MALLOC_CAP_SPIRAM);
     if (!lock || !client_lock || !events || !rx) { printf("HA websocket: no memory, not started\n"); return; }
-    xTaskCreate(ws_task, "ha_ws", 6144, NULL, 5, NULL);
+    task_in_lp(ws_task, "ha_ws", 6144, 5, NULL, tskNO_AFFINITY);
 }

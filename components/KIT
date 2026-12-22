@@ -1,0 +1,4 @@
+# Which release components/ was copied from (tools/kit.sh).
+tag tailnet-v0.1.1
+commit 3677885f92b4ff76e6d7c07bfd76d53acfd402ec
+sha256 696889668ab2e7aef2d855aecb140def41332868521de73c1ebc1d9a26d687e9

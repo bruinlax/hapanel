@@ -1,3 +1,4 @@
+#include "stacks.h"
 #include "discover.h"
 #include "net.h"
 #include "status.h"
@@ -63,5 +64,5 @@ static void task(void *arg) {
 
 void discover_start(void) {
     lock = xSemaphoreCreateMutex();
-    xTaskCreate(task, "discover", 4096, NULL, 2, NULL);
+    task_in_psram(task, "discover", 4096, 2, NULL, tskNO_AFFINITY);
 }

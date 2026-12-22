@@ -13,6 +13,7 @@ protocol and what protects it.
 | `look` | asks to see something: after **Allow** the person takes the picture on the panel and presses **Send**; returns it as an image. `waiting=true` fetches one they took by themselves |
 | `watch`, `watch_picture`, `watch_stop` | after **Allow**, a picture every few seconds for up to 30 minutes, each fetched with `watch_picture` |
 | `photos_add`, `photos_list`, `photos_get`, `photos_delete`, `photos_move` | the photos of the picture frame: files or folders from this computer, made ready and without their metadata |
+| `brightness` | the screen's brightness: tell it, or set it from 1 to 100 |
 | `photos_show`, `photos_settings` | the slideshow (start, stop, next, pause, one photo now), and its settings with the screen saver's |
 | `play_wav` | plays a WAV file from this computer |
 | `panel_status` | whether the panel answers, whether the message was dismissed |
@@ -92,6 +93,7 @@ esp32dash photos list
 esp32dash photos delete beach.jpg
 esp32dash photos set clock=on saver=photos-clock saver_after=300
 esp32dash wear santa_hat
+esp32dash brightness 60
 ```
 
 It takes the display from the same `HAPANEL_HOST` and `HAPANEL_KEY_FILE`, or `HAPANEL_SERIAL=auto`. To set them once, put them in
@@ -105,8 +107,7 @@ HAPANEL_KEY_FILE=~/.config/hapanel/console.key
 `ask` prints only the chosen text, and the display shows it for 5 s. Without an answer it says why on stderr, and the exit code is
 3 (dismissed), 4 (no answer in time) or 1 (the display could not be used). `photos add` searches folders with their subfolders,
 and sends each photo without its place, date and other metadata; the exit code is 1 when one was not added. `esp32dash --help`
-and `esp32dash photos set --help` have the rest. Photos, `ask` and `wear` need firmware 0.15.0. Its source follows here soon; this repository has 0.13.0
-so far, which shows messages.
+and `esp32dash photos set --help` have the rest. Photos, `ask` and `wear` need firmware 0.15.0, `brightness` 0.15.1.
 
 ## Tests
 

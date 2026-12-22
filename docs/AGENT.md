@@ -173,6 +173,7 @@ On the network console, with an assistant's key or the console key, each line si
 | `AGENT HERE <8 hex> <unix time> <name>` | `OK` | this program is connected (again within 2 minutes, or it is dropped) |
 | `AGENT BYE <8 hex>` | `OK` | it stops |
 | `AGENT WEAR auto\|off\|<name>` | `OK` | what the mascot wears, kept (`WEAR.md`); STATE has `wear` |
+| `AGENT BRIGHTNESS [<1-100>]` | `OK <percent>` | the brightness of the screen; with a number, sets it first and wakes the screen (`APPS.md`) |
 | `AGENT FOCUS` | `OK` | the Dashboard to the front, and the screen on (a message or prompt on the screen stays) |
 
 A sealed part is a 12-byte random nonce, the AES-256-GCM ciphertext and its 16-byte tag. The key is HMAC-SHA256 of

@@ -10,9 +10,10 @@ discovery, so Home Assistant creates a device for it with no add-on or custom in
 | **Volume** (number) | speaker volume |
 | **Say** (notify) | the panel speaks the message through Home Assistant's text to speech |
 | **Wake screen** (button) | wakes the screen as if touched |
+| **Stop sound** (button) | stops what the speaker plays |
 | **Camera** + **Take picture** | only while the camera is allowed in the panel's own Settings; a "camera on" sign shows on screen |
 
-A sound from a URL is a command without an entity: publish the URL to `hapanel/<id>/cmd/play`.
+A sound from a URL (WAV or MP3) is a command without an entity: publish the URL to `hapanel/<id>/cmd/play`.
 The microphone is never part of this.
 
 What a panel announces and which commands it takes is declared once, in `../spec/ha-mqtt.json`. The firmware's

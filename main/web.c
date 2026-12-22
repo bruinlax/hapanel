@@ -1,3 +1,4 @@
+#include "esp_attr.h"
 #include "web.h"
 #include "agent.h"
 #include "agent_keys.h"
@@ -8,10 +9,13 @@
 #include "dash.h"
 #include "tailnet.h"
 #include "openai.h"
+#include "camera_view.h"
+#include "camera_src.h"
 #include "mqtt_link.h"
 #include "ha_ws.h"
 #include "net.h"
 #include "oauth.h"
+#include "photo_store.h"
 #include "status.h"
 #include "web_auth.h"
 #include <ctype.h>
@@ -19,6 +23,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include "esp_app_desc.h"
+#include "esp_heap_caps.h"
 #include "esp_http_server.h"
 #include "esp_random.h"
 #include "esp_timer.h"
@@ -251,7 +256,7 @@ static esp_err_t see_other(httpd_req_t *req, const char *where) {
 
 // Which of Home Assistant's dashboards the panel shows (the list comes with the dashboard, once connected).
 static void board_box(httpd_req_t *req) {
-    static dash_board_t b[DASH_MAX_BOARDS];   // one request at a time
+    static EXT_RAM_BSS_ATTR dash_board_t b[DASH_MAX_BOARDS];   // one request at a time
     int n = dash_boards(b, DASH_MAX_BOARDS);
     if (!n) return;
     char chosen[48];
@@ -263,6 +268,17 @@ static void board_box(httpd_req_t *req) {
         out(req, ">"); esc(req, b[i].title); out(req, "</option>");
     }
     out(req, "</select><button>Show this dashboard</button></form>");
+}
+
+// Where live video comes from, when not from the camera's own entity (camera_src.h).
+static void live_box(httpd_req_t *req) {
+    static EXT_RAM_BSS_ATTR char map[CAMERA_MAP_MAX];
+    camera_map(map, sizeof(map));
+    out(req, "<form class=box method=post action=/live><details><summary>Live video sources</summary><p class=muted>Optional, one a line: "
+             "camera.drive=camera.drive_hd, or camera.drive=http://address:1984/api/stream.mjpeg?src=drive (MJPEG).</p>"
+             "<textarea name=map rows=3>");
+    esc(req, map);
+    out(req, "</textarea><button>Save</button></details></form>");
 }
 
 // ---------------------------------------------------------------- assistants: docs/AGENT.md
@@ -290,7 +306,7 @@ static char *mcp_json(const char *host, const char *key) {
     if (!t) return NULL;
     int n = snprintf(t, size,
         "{\n  \"mcpServers\": {\n    \"hapanel\": {\n      \"command\": \"uv\",\n"
-        "      \"args\": [\"run\", \"--no-project\", \"--python\", \"3.12\", \"--with\", \"mcp>=1.10,<2\", \"--with\", \"cryptography>=43\", "
+        "      \"args\": [\"run\", \"--no-project\", \"--python\", \"3.12\", \"--with\", \"mcp>=1.10,<2\", \"--with\", \"cryptography>=43\", \"--with\", \"pillow>=11\", \"--with\", \"pillow-heif>=0.21\", "
         "\"python\", \"-c\", \"import hashlib,os,sys,urllib.request as r;"
         "p=os.path.expanduser('~/.cache/hapanel/mcp-%.16s.zip');e=os.path.exists(p);"
         "d=open(p,'rb').read() if e else r.urlopen('http://%s/hapanel_mcp.zip',timeout=20).read();"
@@ -427,6 +443,7 @@ static esp_err_t page(httpd_req_t *req, const char *message, bool bad) {
     if (s.net == NET_CONNECTED || s.eth_up)
         out(req, "<div class=box><b>Dashboard</b><p>Send a message to the panel, or connect an assistant such as Claude, which can then show "
                  "messages, speak and ask to listen here.</p><a class=btn href=/connect>Open</a></div>");
+    out(req, "<div class=box><b>Photos</b><p>Send photos from this phone for the slideshow and the screen saver.</p><a class=btn href=/photos>Open</a></div>");
     if (s.net != NET_CONNECTED && !s.eth_up) {
         out(req, "<form class=box method=post action=/wifi><b>Connect to Wi-Fi</b>"
                  "<label>Network name</label><input name=ssid maxlength=32 required autocapitalize=off>"
@@ -476,6 +493,7 @@ static esp_err_t page(httpd_req_t *req, const char *message, bool bad) {
                  "does.</p><button formaction=/ha formnovalidate>Sign in in the browser</button></details></form>");
         if (s.ha == HA_CONNECTED) out(req, "</details>");
         board_box(req);
+        live_box(req);
         out(req, "<div class=box><b>Who answers after \"Jarvis\"</b><p>");
         out(req, s.openai ? "OpenAI answers. Home commands still go to Home Assistant." : openai_has_key()
             ? "Home Assistant answers. While it cannot be reached, OpenAI does." : "Home Assistant answers.");
@@ -595,8 +613,8 @@ static bool six_digits(const char *c) {
 }
 
 // prefill: a code from the panel's QR link, put in the box; the visitor still presses Continue.
-// agents: go on to /connect rather than to the first page.
-static esp_err_t login_page_for(httpd_req_t *req, const char *message, const char *prefill, bool agents) {
+// go: "connect" or "photos", the page to go on to rather than the first one; or "".
+static esp_err_t login_page_for(httpd_req_t *req, const char *message, const char *prefill, const char *go) {
     begin(req, false, 0);
     if (message) { out(req, "<div class='box err' id=result>"); esc(req, message); out(req, "</div>"); }
     out(req, "<form class=box method=post action=/login><b>Enter the code shown on the panel</b>"
@@ -604,7 +622,7 @@ static esp_err_t login_page_for(httpd_req_t *req, const char *message, const cha
              "autocomplete=one-time-code autofocus value='");
     if (six_digits(prefill)) out(req, prefill);
     out(req, "'>");
-    if (agents) out(req, "<input type=hidden name=go value=connect>");
+    if (go[0]) { out(req, "<input type=hidden name=go value="); out(req, go); out(req, ">"); }
     // The first browser to sign in tells the panel its time zone; one chosen in Settings is never changed.
     out(req, "<input type=hidden name=tz id=tz><script>try{document.getElementById('tz').value=Intl.DateTimeFormat().resolvedOptions().timeZone}"
              "catch(e){}</script><button>Continue</button></form>"
@@ -614,7 +632,7 @@ static esp_err_t login_page_for(httpd_req_t *req, const char *message, const cha
 }
 
 static esp_err_t login_page(httpd_req_t *req, const char *message, const char *prefill) {
-    return login_page_for(req, message, prefill, false);
+    return login_page_for(req, message, prefill, "");
 }
 
 static web_login_t try_code(httpd_req_t *req, const char *code, uint32_t *wait) {
@@ -658,7 +676,7 @@ static esp_err_t get_connect(httpd_req_t *req) {
     if (!host_ok(req)) return wrong_host(req);
     char query[64], code[8] = "";
     if (httpd_req_get_url_query_str(req, query, sizeof(query)) == ESP_OK) query_param(query, "code", code, sizeof(code));
-    return signed_in(req) ? connect_page(req, NULL, false, query_show(req)) : login_page_for(req, NULL, code, true);
+    return signed_in(req) ? connect_page(req, NULL, false, query_show(req)) : login_page_for(req, NULL, code, "connect");
 }
 
 // ?show=<id> (the configuration page) or ?id=<id> (the file): which assistant key.
@@ -673,7 +691,7 @@ static const char *query_show(httpd_req_t *req) {
 
 static esp_err_t get_mcp_json(httpd_req_t *req) {
     if (!host_ok(req)) return wrong_host(req);
-    if (!signed_in(req)) return login_page_for(req, NULL, NULL, true);
+    if (!signed_in(req)) return login_page_for(req, NULL, NULL, "connect");
     char host[80];
     agent_key_t k;
     if (!agent_key_get(query_show(req), &k)) return httpd_resp_send_err(req, HTTPD_404_NOT_FOUND, "No such assistant");
@@ -696,7 +714,7 @@ static esp_err_t get_zip(httpd_req_t *req) {
     return httpd_resp_send(req, (const char *)mcp_zip, mcp_zip_end - mcp_zip);
 }
 
-static char body_buf[2400];   // one request at a time (the web server has one task); wiped after each
+static EXT_RAM_BSS_ATTR char body_buf[2400];   // one request at a time (the web server has one task); wiped after each
 
 // Read a small urlencoded form body.
 static bool form(httpd_req_t *req, char *body, size_t size) {
@@ -722,13 +740,15 @@ static esp_err_t post_login(httpd_req_t *req) {
     }
     bool ok = form(req, body_buf, 160) && query_param(body_buf, "code", code, sizeof(code));
     if (ok) { query_param(body_buf, "go", go, sizeof(go)); query_param(body_buf, "tz", tz, sizeof(tz)); }
-    bool agents = !strcmp(go, "connect");
+    const char *to = !strcmp(go, "connect") ? "connect" : !strcmp(go, "photos") ? "photos" : "";   // never what was sent
+    char where[12];
+    snprintf(where, sizeof(where), "/%s", to);
     memset(body_buf, 0, 160);
     if (!ok) return login_page(req, "Enter the code shown on the panel.", NULL);
     uint32_t wait = 0;
     web_login_t r = try_code(req, code, &wait);
     if (r == WEB_LOGIN_OK && !clock_zone()[0]) clock_set_zone(tz);
-    return r == WEB_LOGIN_OK ? see_other(req, agents ? "/connect" : "/") : login_page_for(req, login_why(r, wait), NULL, agents);
+    return r == WEB_LOGIN_OK ? see_other(req, where) : login_page_for(req, login_why(r, wait), NULL, to);
 }
 
 typedef esp_err_t (*form_handler_t)(httpd_req_t *req, char *body);
@@ -771,7 +791,7 @@ static esp_err_t post_wifi(httpd_req_t *req, char *body) {
 
 static esp_err_t post_ha(httpd_req_t *req, char *body) {
     char url[160], signin[160] = "", base[96];
-    static char authorize[800];   // one sign-in at a time
+    static EXT_RAM_BSS_ATTR char authorize[800];   // one sign-in at a time
     const char *why = "That does not look like a Home Assistant address.";
     bool ok = query_param(body, "url", url, sizeof(url)) && device_base(req, base, sizeof(base));
     if (ok) query_param(body, "signin", signin, sizeof(signin));
@@ -886,7 +906,7 @@ static esp_err_t post_mqtt(httpd_req_t *req, char *body) {
 
 static esp_err_t post_dashboard(httpd_req_t *req, char *body) {
     char board[48] = "";
-    static dash_board_t b[DASH_MAX_BOARDS];
+    static EXT_RAM_BSS_ATTR dash_board_t b[DASH_MAX_BOARDS];
     bool ok = query_param(body, "board", board, sizeof(board));   // "" (the default) included
     int n = dash_boards(b, DASH_MAX_BOARDS), found = -1;
     for (int i = 0; ok && i < n; i++) if (!strcmp(b[i].url_path, board)) found = i;
@@ -895,6 +915,12 @@ static esp_err_t post_dashboard(httpd_req_t *req, char *body) {
     static char msg[96];
     snprintf(msg, sizeof(msg), "The panel now shows %s.", b[found].title);
     return page(req, msg, false);
+}
+
+static esp_err_t post_live(httpd_req_t *req, char *body) {
+    static EXT_RAM_BSS_ATTR char map[CAMERA_MAP_MAX];
+    bool ok = query_param(body, "map", map, sizeof(map)) && camera_set_map(map);
+    return page(req, ok ? "Saved." : "A line there is not camera.NAME=SOURCE.", !ok);
 }
 
 static esp_err_t post_tailnet(httpd_req_t *req, char *body) {
@@ -909,14 +935,17 @@ static esp_err_t post_tailnet(httpd_req_t *req, char *body) {
         char *t = key, *w = key;   // a pasted key often brings spaces and line breaks with it
         for (; *t; t++) if (!isspace((unsigned char)*t)) *w++ = *t;
         *w = 0;
-        if (tailnet_enrol(control, key, &why)) done = "Joining. Refresh this page in a minute to see the panel's address.";
+        if (tailnet_join(control, key, &why)) {
+            ha_ws_reconnect(); mqtt_link_reconnect();   // a connection made before would stay outside the tunnel
+            done = "Joining. Refresh this page in a minute to see the panel's address.";
+        }
     }
     memset(key, 0, sizeof(key));
     return page(req, done ? done : why, !done);
 }
 
 static esp_err_t post_message(httpd_req_t *req, char *body) {
-    static char title[AGENT_TITLE_MAX * 4 + 1], text[1800];   // one request at a time
+    static EXT_RAM_BSS_ATTR char title[AGENT_TITLE_MAX * 4 + 1], text[1800];   // one request at a time
     char say[4] = "";
     title[0] = 0;
     bool ok = query_param(body, "text", text, sizeof(text));
@@ -961,6 +990,129 @@ static esp_err_t post_signout(httpd_req_t *req, char *body) {
     return login_page(req, NULL, NULL);
 }
 
+// ---------------------------------------------------------------- photos (docs/PHOTOS.md)
+#define PHOTOS_ON_PAGE 60
+// The browser turns a photo the right way up, makes it no larger than the screen and a plain JPEG, which leaves
+// everything else that was in the file (the place it was taken) on the phone. Then one POST for each.
+static const char *PHOTO_JS =
+    "<script>const F=document.getElementById('f'),L=document.getElementById('log');"
+    "function say(t){L.textContent=t}"
+    "function load(f){return new Promise((y,n)=>{const i=new Image();i.onload=()=>y(i);i.onerror=()=>n(new Error('this browser cannot read it'));i.src=URL.createObjectURL(f)})}"
+    "async function small(f){const i=await load(f),w=i.naturalWidth,h=i.naturalHeight,c=document.createElement('canvas');"
+    "let k=Math.max(1024/w,600/h);if(1024*600/(w*h*k*k)<.8)k=Math.min(1024/w,600/h);k=Math.min(k,Math.max(1,16/w,16/h));"
+    "c.width=Math.max(16,Math.min(1024,Math.round(w*k)));c.height=Math.max(16,Math.min(600,Math.round(h*k)));"
+    "const x=c.getContext('2d');x.fillStyle='#000';x.fillRect(0,0,c.width,c.height);x.imageSmoothingQuality='high';"
+    "x.drawImage(i,(c.width-w*k)/2,(c.height-h*k)/2,w*k,h*k);URL.revokeObjectURL(i.src);"
+    "let b;for(const q of[.85,.75,.65,.5]){b=await new Promise(r=>c.toBlob(r,'image/jpeg',q));if(b.size<=MOST)break}return b}"
+    "function clean(f){let n=f.name.normalize('NFKD').replace(/\\.[^.]*$/,'').replace(/[^A-Za-z0-9_-]+/g,'-').replace(/^-+|-+$/g,'').slice(0,28);return n||'photo'}"
+    "F.onchange=async()=>{let ok=0,no='';const all=[...F.files];F.disabled=true;for(const[i,f]of all.entries()){say('Sending '+(i+1)+' of '+all.length);"
+    "try{const b=await small(f),n=clean(f);let t='exists';for(let k=1;t=='exists'&&k<100;k++){"
+    "const r=await fetch('/photos/upload?name='+n+(k>1?'-'+k:'')+'.jpg',{method:'POST',headers:{'X-Csrf':CSRF,'Content-Type':'image/jpeg'},body:b});t=(await r.text()).trim()}"
+    "if(t=='OK')ok++;else{no=t=='full'?'There is no room for more.':t;if(t=='full'||t=='sign-in')break}}catch(e){no=e.message}}"
+    "if(ok==all.length)location.reload();else{F.disabled=false;F.value='';say(ok+' of '+all.length+' added. '+no)}}</script>";
+
+static esp_err_t photos_page(httpd_req_t *req, const char *message, bool bad) {
+    char t[200], token[33];
+    photo_space_t b, c;
+    photo_space(PHOTO_BUILTIN, &b);
+    photo_space(PHOTO_CARD, &c);
+    bool card = photo_card_state() == CARD_READY;
+    begin(req, true, 0);
+    if (message) { out(req, bad ? "<div class='box err' id=result>" : "<div class='box ok' id=result>"); esc(req, message); out(req, "</div>"); }
+    snprintf(t, sizeof(t), "<div class=box><b>Photos</b><p id=room>%d stored. Free: %llu KB built in", photo_count(), (unsigned long long)b.free_bytes / 1024);
+    out(req, t);
+    if (card) { snprintf(t, sizeof(t), ", %llu MB on the memory card", (unsigned long long)c.free_bytes >> 20); out(req, t); }
+    out(req, ".</p><label for=f>Add photos</label><input type=file id=f accept='image/*' multiple>"
+             "<p id=log class=muted>They are made smaller on this phone, and sent without the place and time they were taken.</p></div>");
+    web_auth_csrf(token);
+    snprintf(t, sizeof(t), "<script>const CSRF='%s',MOST=%d</script>", token, card ? 250000 : 90000);
+    out(req, t);
+    out(req, PHOTO_JS);
+    char query[24], from_text[8] = "";
+    if (httpd_req_get_url_query_str(req, query, sizeof(query)) == ESP_OK) query_param(query, "from", from_text, sizeof(from_text));
+    int from = atoi(from_text), i = from < 0 ? 0 : from;
+    photo_t p;
+    for (int end = i + PHOTOS_ON_PAGE; i < end && photo_at(i, &p); i++) {   // (photo_name_ok: nothing in a name to escape)
+        char row[420];
+        const char *w = p.where == PHOTO_CARD ? "card" : "builtin";
+        snprintf(row, sizeof(row), "<div class=row><img loading=lazy width=140 height=82 style='object-fit:contain;background:#000' alt='' src='/photos/file?name=%s&where=%s'>"
+                 "<span>%s<br><small class=muted>%u KB%s</small></span>", p.name, w, p.name, (unsigned)(p.bytes + 1023) / 1024, p.bad ? ", cannot be shown" : "");
+        out(req, row);
+        out(req, "<form method=post action=/photos/delete><input type=hidden name=name value='"); out(req, p.name);
+        out(req, "'><input type=hidden name=where value="); out(req, w);
+        out(req, "><button class=chip onclick=\"return confirm('Delete this photo from the display?')\">Delete</button></form></div>");
+    }
+    if (photo_at(i, &p)) { snprintf(t, sizeof(t), "<p><a class=btn href='/photos?from=%d'>More</a></p>", i); out(req, t); }
+    out(req, "<p><a href=/>Settings of the panel</a></p>");
+    return finish(req);
+}
+
+static esp_err_t get_photos(httpd_req_t *req) {
+    if (!host_ok(req)) return wrong_host(req);
+    char query[64], code[8] = "";
+    if (httpd_req_get_url_query_str(req, query, sizeof(query)) == ESP_OK) query_param(query, "code", code, sizeof(code));
+    return signed_in(req) ? photos_page(req, NULL, false) : login_page_for(req, NULL, code, "photos");
+}
+
+static photo_where_t photo_place(const char *w) { return !strcmp(w, "card") ? PHOTO_CARD : !strcmp(w, "builtin") ? PHOTO_BUILTIN : PHOTO_ANYWHERE; }
+
+static esp_err_t get_photo(httpd_req_t *req) {
+    if (!host_ok(req)) return wrong_host(req);
+    if (!signed_in(req)) return httpd_resp_send_err(req, HTTPD_401_UNAUTHORIZED, "Sign in first");
+    char query[96], name[PHOTO_NAME_MAX + 1] = "", where[12] = "";
+    photo_t p;
+    if (httpd_req_get_url_query_str(req, query, sizeof(query)) == ESP_OK) { query_param(query, "name", name, sizeof(name)); query_param(query, "where", where, sizeof(where)); }
+    if (!photo_at(photo_find(name, photo_place(where)), &p)) return httpd_resp_send_err(req, HTTPD_404_NOT_FOUND, "No such photo");
+    size_t len = 0;
+    uint8_t *jpg = photo_read(&p, &len);
+    if (!jpg) return httpd_resp_send_500(req);
+    httpd_resp_set_type(req, "image/jpeg");
+    httpd_resp_set_hdr(req, "Cache-Control", "no-store");
+    httpd_resp_set_hdr(req, "X-Content-Type-Options", "nosniff");
+    esp_err_t r = httpd_resp_send(req, (const char *)jpg, len);
+    free(jpg);
+    return r;
+}
+
+static esp_err_t photo_says(httpd_req_t *req, const char *status, const char *word) {   // for the page's script
+    if (status) { httpd_resp_set_status(req, status); httpd_resp_set_hdr(req, "Connection", "close"); }
+    httpd_resp_set_type(req, "text/plain");
+    esp_err_t r = httpd_resp_sendstr(req, word);
+    return status ? ESP_FAIL : r;   // refused before the photo was read: the connection closes
+}
+
+// A photo from the page's script. The body is the JPEG, so the form token comes in a header, which another site's page
+// cannot send; otherwise the same three checks as guarded_post.
+static esp_err_t post_photo(httpd_req_t *req) {
+    if (!host_ok(req)) return wrong_host(req);
+    char csrf[40], query[96], name[PHOTO_NAME_MAX + 1] = "";
+    header(req, "X-Csrf", csrf, sizeof(csrf));
+    if (!signed_in(req)) return photo_says(req, "401 Unauthorized", "sign-in");
+    if (!same_origin(req) || !web_auth_csrf_ok(csrf)) { log_origin_refused(req, "a photo"); return photo_says(req, "403 Forbidden", "refused"); }
+    if (httpd_req_get_url_query_str(req, query, sizeof(query)) == ESP_OK) query_param(query, "name", name, sizeof(name));
+    if (!photo_name_ok(name)) return photo_says(req, "400 Bad Request", "bad-name");
+    if (!req->content_len || req->content_len > PHOTO_BYTES_MAX) return photo_says(req, "413 Payload Too Large", "too-large");
+    char *data = heap_caps_malloc(req->content_len, MALLOC_CAP_SPIRAM);
+    if (!data) return photo_says(req, "503 Service Unavailable", "memory");
+    size_t got = 0;
+    while (got < req->content_len) {
+        int r = httpd_req_recv(req, data + got, req->content_len - got);
+        if (r <= 0) { free(data); return ESP_FAIL; }   // the phone went away: nothing was stored
+        got += r;
+    }
+    const char *why = photo_add(name, (const uint8_t *)data, got, PHOTO_ANYWHERE, NULL);
+    free(data);
+    return photo_says(req, NULL, why ? why : "OK");
+}
+
+static esp_err_t post_photo_delete(httpd_req_t *req, char *body) {
+    char name[PHOTO_NAME_MAX + 1] = "", where[12] = "";
+    query_param(body, "name", name, sizeof(name));
+    query_param(body, "where", where, sizeof(where));
+    const char *why = photo_delete(name, photo_place(where));
+    return photos_page(req, !why ? "Deleted." : !strcmp(why, "no-photo") ? "It is gone already." : "It could not be deleted.", why != NULL);
+}
+
 void web_start(void) {
     auth_mutex = xSemaphoreCreateMutex();
     web_auth_init(web_random, auth_lock, auth_unlock);
@@ -968,7 +1120,7 @@ void web_start(void) {
     httpd_config_t cfg = HTTPD_DEFAULT_CONFIG();
     cfg.stack_size = 8192;
     cfg.lru_purge_enable = true;
-    cfg.max_uri_handlers = 24;
+    cfg.max_uri_handlers = 30;
     if (httpd_start(&server, &cfg) != ESP_OK) { printf("WEB server failed to start\n"); return; }
     httpd_uri_t routes[] = {
         {.uri = "/", .method = HTTP_GET, .handler = get_root},
@@ -979,14 +1131,17 @@ void web_start(void) {
         {.uri = "/claude", .method = HTTP_GET, .handler = get_old_connect},
         {.uri = "/connect/mcp.json", .method = HTTP_GET, .handler = get_mcp_json},
         {.uri = "/hapanel_mcp.zip", .method = HTTP_GET, .handler = get_zip},
+        {.uri = "/photos", .method = HTTP_GET, .handler = get_photos},
+        {.uri = "/photos/file", .method = HTTP_GET, .handler = get_photo},
+        {.uri = "/photos/upload", .method = HTTP_POST, .handler = post_photo},
     };
     for (size_t i = 0; i < sizeof(routes) / sizeof(routes[0]); i++) httpd_register_uri_handler(server, &routes[i]);
     static const struct { const char *uri; form_handler_t fn; } forms[] = {
         {"/wifi", post_wifi}, {"/ha", post_ha}, {"/token", post_token}, {"/hatest", post_hatest},
         {"/aikey", post_aikey}, {"/aikey/remove", post_aikey_remove}, {"/assistant", post_assistant},
-        {"/mqtt", post_mqtt}, {"/dashboard", post_dashboard}, {"/tailnet", post_tailnet},
+        {"/mqtt", post_mqtt}, {"/dashboard", post_dashboard}, {"/live", post_live}, {"/tailnet", post_tailnet},
         {"/signout", post_signout}, {"/message", post_message}, {"/agentkey", post_agentkey},
-        {"/connect/new", post_connect_new}, {"/connect/remove", post_connect_remove},
+        {"/connect/new", post_connect_new}, {"/connect/remove", post_connect_remove}, {"/photos/delete", post_photo_delete},
     };
     for (size_t i = 0; i < sizeof(forms) / sizeof(forms[0]); i++) {
         httpd_uri_t u = {.uri = forms[i].uri, .method = HTTP_POST, .handler = guarded_post, .user_ctx = (void *)forms[i].fn};

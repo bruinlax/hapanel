@@ -1,6 +1,8 @@
 // The settings screens: Wi-Fi (scan, join with a password, saved networks, forget), volume, the wake word, and
 // what is running. Opened from the cog in the status screen's top bar. All calls here run under the LVGL lock.
+#include "esp_attr.h"
 #include "settings.h"
+#include "brightness.h"
 #include "app.h"
 #include "privacy.h"
 #include "clock.h"
@@ -44,16 +46,17 @@ static lv_obj_t *scr;            // the settings screen (all pages are rebuilt o
 static lv_obj_t *body;           // the page content under the header
 static lv_timer_t *timer;
 // Main page
-static lv_obj_t *wifi_value, *vpn_value, *vol_slider, *vol_value, *wake_switch, *ai_switch, *ai_note, *about_text;
+static lv_obj_t *wifi_value, *vpn_value, *vol_slider, *vol_value, *bright_value, *wake_switch, *ai_switch, *ai_note, *about_text;
 #define SECTION_ABOUT (-1)
 static int section;              // the app whose section is shown (ui_app_t), or SECTION_ABOUT
+static bool phone_photos;        // the QR page is for the page that takes photos (/photos)
 static bool phone_direct;        // the QR page was opened from an app, not from the settings: Back goes there
 #define SIDE_W 240
 #define ROW_W (BOARD_SCREEN_W - SIDE_W - 48)
 // Wi-Fi page
 static lv_obj_t *wifi_status, *wifi_list, *sheet;
 static int shown_scan = -1;
-static char rows[MAX_ROWS][33];  // network names behind the list rows
+static EXT_RAM_BSS_ATTR char rows[MAX_ROWS][33];  // network names behind the list rows
 static bool row_secured[MAX_ROWS], row_saved[MAX_ROWS];
 static char chosen[33];          // the network the sheet or the password page is about
 // Password page
@@ -109,7 +112,7 @@ static lv_obj_t *text_button(lv_obj_t *parent, const char *text, uint32_t bg, lv
 static lv_obj_t *new_page(const char *title, lv_event_cb_t back, lv_obj_t **header_out) {
     lv_obj_clean(scr);
     sheet = NULL;
-    wifi_value = vpn_value = vol_slider = vol_value = wake_switch = ai_switch = ai_note = about_text = NULL;
+    wifi_value = vpn_value = vol_slider = vol_value = bright_value = wake_switch = ai_switch = ai_note = about_text = NULL;
     wifi_status = wifi_list = NULL;
     pw_area = pw_eye = pw_note = NULL;
     lv_obj_t *head = plain(scr);
@@ -139,7 +142,7 @@ static lv_obj_t *new_page(const char *title, lv_event_cb_t back, lv_obj_t **head
 static void on_close(lv_event_t *e) { settings_close(); }
 static void show_section(void *arg) { (void)arg; if (page == PAGE_MAIN) show_main(); }
 static void on_open_wifi(lv_event_t *e) { show_wifi(); }
-static void on_open_phone(lv_event_t *e) { phone_direct = false; show_phone(false); }
+static void on_open_phone(lv_event_t *e) { phone_direct = phone_photos = false; show_phone(false); }
 static void on_start_app(lv_event_t *e) { ui_set_start_app(lv_dropdown_get_selected(lv_event_get_target(e))); }
 static void on_zone(lv_event_t *e) {   // the first choice, when no zone was chosen yet, is "Choose"
     int i = lv_dropdown_get_selected(lv_event_get_target(e)) - (clock_zone()[0] ? 0 : 1);
@@ -262,7 +265,8 @@ lv_obj_t *settings_button(lv_obj_t *r, const char *text, uint32_t color, lv_even
 lv_obj_t *settings_dropdown(lv_obj_t *r, int width, lv_event_cb_t cb) { return dropdown(r, width, cb); }
 void settings_set_text(lv_obj_t *l, const char *text) { set_text(l, text); }
 void settings_rebuild(void) { lv_async_call(show_section, NULL); }   // later: the pressed button is in what goes
-void settings_show_phone(bool connect) { phone_direct = false; show_phone(connect); }
+void settings_show_phone(bool connect) { phone_direct = phone_photos = false; show_phone(connect); }
+void settings_show_photos_page(void) { phone_direct = false; phone_photos = true; show_phone(false); }
 
 static void refresh_main(void) {
     status_t s; status_get(&s);
@@ -274,6 +278,8 @@ static void refresh_main(void) {
     else if (!strcmp(ts, "connected")) snprintf(t, sizeof(t), "Connected, %s", tip);
     else snprintf(t, sizeof(t), "%s", !strcmp(ts, "key-refused") ? "Key refused" : !strcmp(ts, "error") ? "Cannot reach the server" : "Joining");
     set_text(vpn_value, t);
+    snprintf(t, sizeof(t), "%d%%", screen_brightness());
+    set_text(bright_value, t);
     if (section >= 0 && app_get(section) && app_get(section)->settings_refresh) app_get(section)->settings_refresh();
     if (about_text) {
         char other[16], other_version[32];
@@ -312,6 +318,8 @@ static void section_panel(lv_obj_t *b) {
     lv_obj_align(vol_value, LV_ALIGN_RIGHT_MID, -8, 0);
     char t[8]; snprintf(t, sizeof(t), "%d%%", audio_volume()); lv_label_set_text(vol_value, t);
 
+    bright_value = value(link_row(b, MDI_BRIGHTNESS, "Brightness", brightness_opener), true);
+
     status_t s; status_get(&s);
     r = row(b, MDI_MICROPHONE_OFF, "Mute the microphone");
     lv_obj_t *mute = lv_switch_create(r);
@@ -347,7 +355,7 @@ static void section_panel(lv_obj_t *b) {
     lv_dropdown_set_options_static(dd, "Home\nDashboard\nHome Assistant");
     lv_dropdown_set_selected(dd, ui_start_app());
     r = row(b, MDI_CLOCK, "Time zone");
-    static char zones[700];
+    static EXT_RAM_BSS_ATTR char zones[700];
     zones[0] = 0;
     int zone = timezone_find(clock_zone());
     if (zone < 0) strcpy(zones, "Choose\n");
@@ -418,7 +426,7 @@ static void panel_state(char *out, size_t size) {
     status_get(&s);
     snprintf(out, size, "%s", s.net == NET_CONNECTED ? s.ssid : s.eth_up ? "Ethernet" : s.setup_ap[0] ? "Setup hotspot" : "No network");
 }
-const app_t settings_app = {APP_SETTINGS, "Settings", "Panel", MDI_COG, 0x475463, NULL, NULL, panel_state, section_panel, NULL};
+const app_t settings_app = {APP_SETTINGS, "Settings", "Panel", MDI_COG, 0x475463, NULL, NULL, panel_state, section_panel, NULL, NULL};
 
 static void on_back_main(lv_event_t *e) { show_main(); }
 static void on_back_phone(lv_event_t *e) { if (phone_direct) settings_close(); else show_main(); }
@@ -437,10 +445,10 @@ static void refresh_phone(void) {
     if (!s.ip[0]) snprintf(t, sizeof(t), "The panel has no network address yet.");
     else if (!have) snprintf(t, sizeof(t), "The code was used or has expired. Tap New code for another.");
     else snprintf(t, sizeof(t), "Scan the code, or open\nhttp://%s%s\non a %s on this network and enter the code. "
-                  "It works once, for 10 minutes.", s.ip, phone_connect ? "/connect" : "", phone_connect ? "computer" : "phone");
+                  "It works once, for 10 minutes.", s.ip, phone_connect ? "/connect" : phone_photos ? "/photos" : "", phone_connect ? "computer" : "phone");
     set_text(phone_note, t);
     set_text(phone_code, have && s.ip[0] ? code : "------");
-    const char *path = phone_connect ? "connect" : "";
+    const char *path = phone_connect ? "connect" : phone_photos ? "photos" : "";
     if (have && s.ip[0]) snprintf(data, sizeof(data), "http://%s/%s?code=%s", s.ip, path, code);
     else snprintf(data, sizeof(data), "http://%s/%s", s.ip, path);
     if (strcmp(data, phone_data)) {
@@ -459,7 +467,7 @@ static void on_new_code(lv_event_t *e) {
 static void show_phone(bool connect) {
     page = connect ? PAGE_CONNECT : PAGE_PHONE;
     phone_connect = connect;
-    lv_obj_t *b = new_page(connect ? "Connect an assistant" : "Set up from a phone", on_back_phone, NULL);
+    lv_obj_t *b = new_page(connect ? "Connect an assistant" : phone_photos ? "Add photos from a phone" : "Set up from a phone", on_back_phone, NULL);
     phone_qr = lv_qrcode_create(b);
     lv_qrcode_set_size(phone_qr, 280);
     lv_qrcode_set_dark_color(phone_qr, lv_color_black());
@@ -729,9 +737,13 @@ void settings_open_about(void) {
     show_main();
 }
 
+void settings_open_photos_page(void) { settings_open_phone(false); phone_photos = true; show_phone(false); }
+bool settings_setting_up(void) { return scr && lv_screen_active() == scr && page > PAGE_MAIN; }
+
 void settings_open_phone(bool connect) {
     open_screen();
     phone_direct = true;
+    phone_photos = false;
     show_phone(connect);
     lv_screen_load(scr);
     printf("UI settings\n");

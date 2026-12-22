@@ -1,0 +1,15 @@
+# What the tailnet component needs: add this file to SDKCONFIG_DEFAULTS, or copy the lines.
+CONFIG_ML_CTRL_TLS=y
+CONFIG_ML_CTRL_TLS_VERIFY_CERT=y
+# The app confirms its own updates.
+CONFIG_ML_OTA_ROLLBACK=n
+# MicroLink keeps its own data in lwIP's netif->state, where esp_netif (IDF 6) looks for its handle on every interface,
+# and crashes when the tunnel comes up. With this option it keeps the handle elsewhere. No bridge is made.
+CONFIG_ESP_NETIF_BRIDGE_EN=y
+# Every device that a rule connects with this one takes a place; when they run out, later ones cannot reach it.
+# The tables are in PSRAM. The copy in NVS only speeds up the first seconds after a restart.
+CONFIG_ML_MAX_PEERS=64
+CONFIG_ML_NVS_MAX_PEERS=16
+CONFIG_SPIRAM_ALLOW_BSS_SEG_EXTERNAL_MEMORY=y
+# The relay region this device is reached through, if the server has it (else the server's first). Choose one near it:
+# CONFIG_ML_DERP_REGION=9

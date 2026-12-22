@@ -486,14 +486,25 @@ async def photos_get(name: str) -> ImageContent:
 
 
 @server.tool()
-async def photos_settings(interval_seconds: int | None = None, shuffle: bool | None = None, clock: bool | None = None, clock_position: str | None = None,
+async def brightness(percent: int | None = None) -> str:
+    """The brightness of the panel's screen, the same one its own slider and Home Assistant set. percent: 1 to 100 to change it,
+    left out to only read it. It is the most the screen shows: it dims below it when nobody touches it, and more at night."""
+    if percent is not None and not 1 <= percent <= 100:
+        raise PanelError("percent is 1 to 100")
+    return f"{await run(panel().brightness, percent)} %"
+
+
+@server.tool()
+async def photos_settings(auto: bool | None = None, interval_seconds: int | None = None, shuffle: bool | None = None,
+                          clock: bool | None = None, clock_position: str | None = None,
                           clock_size: str | None = None, screen_saver: str | None = None, screen_saver_after_seconds: int | None = None) -> dict:
     """Change how photos are shown, only what is given, and return all of the settings.
-    interval_seconds: 5 to 3600 for each photo. clock: the time over the photo in the slideshow. clock_position: bottom-left,
+    auto: photos change by themselves; false: one stays until somebody swipes, or photos_show moves on.
+    interval_seconds: 5 to 86400 (a day) for each photo. clock: the time over the photo in the slideshow. clock_position: bottom-left,
     bottom-right, top-left, top-right, center. clock_size: normal, large. screen_saver: off, photos, photos-clock (with the
     time), clock (only the time); it starts by itself after 60 to 7200 seconds without a touch."""
     p = panel()
-    for key, v in (("interval", interval_seconds), ("shuffle", shuffle), ("clock", clock), ("clock_position", clock_position),
+    for key, v in (("auto", auto), ("interval", interval_seconds), ("shuffle", shuffle), ("clock", clock), ("clock_position", clock_position),
                    ("clock_size", clock_size), ("saver", screen_saver), ("saver_after", screen_saver_after_seconds)):
         if v is not None:
             try:

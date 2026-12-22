@@ -11,13 +11,14 @@ The network console (TCP 3232) needs the display's console key (on USB: `KEY`). 
 is signed with a session key and a counter (see main/console.c). Only the standard library is needed for the
 network; --serial needs pyserial (uv run --with pyserial tools/update.py ...).
 
-An update sends the app image in 1 KB chunks, then the signature from the signed file's trailer; the display checks
+An update sends the app image in 1 KB chunks (several under way at once on the network), then the signature from the signed file's trailer; the display checks
 the SHA-256, the signature and the image before it switches slots, then restarts. The new firmware stays only if it
 starts properly (otherwise the display returns to the old one by itself within about three minutes).
 """
 import argparse, hashlib, hmac, json, socket, sys, time
 from pathlib import Path
 
+WINDOW = 32
 TRAILERS = (b"HAPSIG1", b"GSISIG1")   # same layout: DER signature padded to 72 bytes, its length, the magic
 
 
@@ -75,7 +76,10 @@ class Link:
             self.session_key = hmac.new(key.encode(), b"session" + nonce, hashlib.sha256).digest()
             self.counter = 0
             self.send(f"AUTH {mac}\n".encode())
-            if self.line(20) != "AUTHENTICATED":
+            answer = self.line(20)
+            if answer == "ERR busy":
+                raise SystemExit("the panel is short of memory at the moment: try again")
+            if answer != "AUTHENTICATED":
                 raise SystemExit("authentication failed (wrong console key?)")
 
     def send(self, b: bytes):
@@ -129,7 +133,11 @@ def status(link):
     return json.loads(link.command("STATUS", ("{",)))
 
 
-def update(link, path: Path, expect_mac=None, wrong_sha=False):
+class Short(Exception):
+    """The panel refused a correctly signed command: before 0.14.11 that is what it says when it is short of memory."""
+
+
+def update(link, path: Path, expect_mac=None, wrong_sha=False, window=WINDOW):
     app, sig = split_signed(path.read_bytes())
     before = status(link)
     print(f"device {before['mac']} running {before['version']} from {before['partition']} ({before['ota_state']})")
@@ -142,14 +150,21 @@ def update(link, path: Path, expect_mac=None, wrong_sha=False):
     if not r.startswith("READY"):
         raise SystemExit(r)
     print(f"sending {len(app)} bytes to {r.split()[1]}")
-    sent, t0 = 0, time.time()
+    # On the network, WINDOW chunks go ahead of their answers: far away, waiting for each one takes most of the time.
+    # They wait in the connection (TCP slows the sender down), so firmware that knows nothing of this works as well.
+    sent, ahead, t0 = 0, 0, time.time()
     while sent < len(app):
-        chunk = app[sent:sent + 1024]
-        link.send_command(f"DATA {len(chunk)}", chunk)
+        while ahead < len(app) and ahead - sent < (window if link.sock else 1) * 1024:
+            chunk = app[ahead:ahead + 1024]
+            link.send_command(f"DATA {len(chunk)}", chunk)
+            ahead += len(chunk)
+        want = min(sent + 1024, len(app))
         r = link.reply(("ACK",), 30)
-        if r != f"ACK {sent + len(chunk)}":
+        if r in ("ERR unsigned-command", "ERR busy") and window > 1:
+            raise Short(f"at {sent}: {r}")
+        if r != f"ACK {want}":
             raise SystemExit(f"at {sent}: {r}")
-        sent += len(chunk)
+        sent = want
         if sent % (256 * 1024) < 1024 or sent == len(app):
             print(f"  {sent * 100 // len(app)}%  ({time.time() - t0:.0f} s)", flush=True)
     r = link.command(f"SIGN {sig.hex()}", ("SIGNED",))
@@ -179,7 +194,20 @@ def main():
     elif args.action == "update":
         if not args.arg:
             raise SystemExit("update needs the signed image")
-        update(link, Path(args.arg), args.expect_mac, args.wrong_sha)
+        try:
+            update(link, Path(args.arg), args.expect_mac, args.wrong_sha)
+        except Short as e:
+            print(f"{e}: the display is short of memory. Starting again, one piece at a time (slower)", flush=True)
+            link.sock.close()
+            for left in range(5, -1, -1):
+                time.sleep(3)
+                try:
+                    link = Link(args)   # the key was right a moment ago: a refusal now is the memory again
+                    break
+                except (SystemExit, OSError, EOFError):
+                    if not left:
+                        raise
+            update(link, Path(args.arg), args.expect_mac, args.wrong_sha, window=1)
     elif args.action == "goback":
         print(link.command("GOBACK"))
     else:

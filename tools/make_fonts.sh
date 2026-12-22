@@ -12,9 +12,10 @@ work="$(mktemp -d)"; trap 'rm -rf "$work"' EXIT
 # chevron-right, vpn, information-outline, delete-outline, close.
 small="0xF036C,0xF036D,0xF07D0,0xF091F,0xF0922,0xF0925,0xF0928,0xF092F,0xF05AA,0xF0200,0xF05D6,0xF05E1,0xF0003,0xF057E,0xF05CB,0xF01D8,0xF0164"
 small="$small,0xF0493,0xF004D,0xF0450,0xF033E,0xF0208,0xF0209,0xF0142,0xF0582,0xF02FD,0xF09E7,0xF0156,0xF06A9,0xF0150,0xF04B2,0xF02DC,0xF056E,0xF0337,0xF0338"
+small="$small,0xF02E9,0xF040A,0xF03E4,0xF04AE,0xF04AD,0xF0570,0xF049D,0xF07DC,0xF0415,0xF011C,0xF00E0,0xF0294"   # Photos: image, play, pause, skip-previous, skip-next, view-grid, shuffle, micro-sd, plus, cellphone; brightness-7 (a sun), fullscreen-exit
 # The large state icon (96 px): microphone, account-voice, dots-horizontal, volume-high, alert-circle-outline,
-# cloud-off-outline, microphone-off; the apps on the home screen: view-dashboard, home-assistant, cog.
-large="0xF036C,0xF05CB,0xF01D8,0xF057E,0xF05D6,0xF0164,0xF036D,0xF056E,0xF07D0,0xF0493"
+# cloud-off-outline, microphone-off; the apps on the home screen: view-dashboard, home-assistant, cog, image.
+large="0xF036C,0xF05CB,0xF01D8,0xF057E,0xF05D6,0xF0164,0xF036D,0xF056E,0xF07D0,0xF0493,0xF02E9"
 grep -v '^#' "$repo/tools/dash_icons.txt" | grep . > "$work/dash_icons.txt"
 cat > "$work/names.js" <<'JS'
 // dash_icons.txt + the webfont's CSS -> the lv_font_conv range and a sorted C table of names and code points.

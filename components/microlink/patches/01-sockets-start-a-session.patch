@@ -1,0 +1,83 @@
+diff --git a/components/wireguard_lwip/src/wireguardif.c b/components/wireguard_lwip/src/wireguardif.c
+index edd84a9..ed92658 100644
+--- a/components/wireguard_lwip/src/wireguardif.c
++++ b/components/wireguard_lwip/src/wireguardif.c
+@@ -166,17 +166,9 @@ static void wireguardif_mark_link_up(struct netif *netif) {
+ 	wireguardif_set_link(netif, true);
+ }
+ 
+-// Both call sites (wireguardif_tmr() and wireguardif_periodic(), the periodic
+-// per-peer keepalive/rekey/timeout sweep) run once per tick, not once per
+-// packet, but still worth skipping the dispatch once the flag is already
+-// clear (the common steady-state case, either "link up" or "link already
+-// reported down").
+-static void wireguardif_mark_link_down(struct netif *netif) {
+-	if (!(netif->flags & NETIF_FLAG_LINK_UP)) {
+-		return;
+-	}
+-	wireguardif_set_link(netif, false);
+-}
++// The link is never taken down. lwIP routes past an interface without a link:
++// with no session open, packets for the peers would leave unencrypted through
++// Wi-Fi or Ethernet, and a new connection could never start a handshake.
+ 
+ 
+ // The underlay is IPv4-only for now: every output path reads the destination
+@@ -351,8 +343,21 @@ static err_t wireguardif_output_to_peer(struct netif *netif, struct pbuf *q, con
+ 	uint32_t receiver;
+ 
+ 	// Unlocked hint only (re-checked under the lock): don't allocate a pbuf
+-	// for a peer that has no keys at all.
+-	if (!peer->curr_keypair.valid && !peer->prev_keypair.valid) {
++	// for a peer without a session. (An expired previous keypair can stay
++	// "valid" for as long as the peer is away: it does not count.)
++	if (!wg_peer_can_send(peer)) {
++		if (q) {
++			// Something to send and no session: start one, as WireGuard does, so that
++			// ordinary sockets reach a peer that has not contacted us. The timer sends
++			// the handshake and gives up after MAX_TIMER_HANDSHAKES; the next packet
++			// starts over. This packet is lost, TCP sends it again.
++			wg_state_lock();
++			if (peer->valid && !peer->active) {
++				peer->active = true;
++				peer->handshake_attempts = 0;
++			}
++			wg_state_unlock();
++		}
+ 		return ERR_CONN;
+ 	}
+ 
+@@ -1423,16 +1428,8 @@ static void wireguardif_tmr(void *arg) {
+ 	sys_timeout(WIREGUARDIF_TIMER_MSECS, wireguardif_tmr, device);
+ 
+ 	// Check periodic things
+-	bool link_up = false;
+ 	for (x=0; x < WIREGUARD_MAX_PEERS; x++) {
+-		if (device->peers[x].valid && wireguardif_service_peer(device, &device->peers[x], x)) {
+-			link_up = true;
+-		}
+-	}
+-
+-	if (!link_up) {
+-		// Clear the IF-UP flag on netif
+-		wireguardif_mark_link_down(device->netif);
++		if (device->peers[x].valid) wireguardif_service_peer(device, &device->peers[x], x);
+ 	}
+ }
+ 
+@@ -1445,14 +1442,8 @@ void wireguardif_periodic(struct netif *netif) {
+ 
+ 	// Perform the same work as wireguardif_tmr but from the caller's task context,
+ 	// avoiding heavy crypto (X25519, ChaCha20-Poly1305) on the lwIP TCPIP thread.
+-	bool link_up = false;
+ 	for (x = 0; x < WIREGUARD_MAX_PEERS; x++) {
+-		if (device->peers[x].valid && wireguardif_service_peer(device, &device->peers[x], x)) {
+-			link_up = true;
+-		}
+-	}
+-	if (!link_up) {
+-		wireguardif_mark_link_down(device->netif);
++		if (device->peers[x].valid) wireguardif_service_peer(device, &device->peers[x], x);
+ 	}
+ }
+ 

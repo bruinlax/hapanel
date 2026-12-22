@@ -16,6 +16,7 @@ typedef enum {
     PANEL_CMD_VOLUME,
     PANEL_CMD_SAY,
     PANEL_CMD_PLAY,
+    PANEL_CMD_STOP,
     PANEL_CMD_WAKE,
     PANEL_CMD_SNAPSHOT,
     PANEL_CMD_COUNT
@@ -29,6 +30,7 @@ static const ha_mqtt_cmd_spec_t HA_MQTT_COMMANDS[PANEL_CMD_COUNT] = {
     {"volume", HA_PAYLOAD_INT, 0, 100},
     {"say", HA_PAYLOAD_TEXT, 0, 200},
     {"play", HA_PAYLOAD_URL, 0, 300},
+    {"stop", HA_PAYLOAD_NONE, 0, 0},
     {"wake", HA_PAYLOAD_NONE, 0, 0},
     {"snapshot", HA_PAYLOAD_NONE, 0, 0},
 };
@@ -43,12 +45,13 @@ typedef struct {
     const char *image;               // camera: the image topic leaf
     bool only_with_camera;           // announced only while the camera is allowed
 } ha_mqtt_entity_spec_t;
-#define HA_MQTT_ENTITY_COUNT 7
+#define HA_MQTT_ENTITY_COUNT 8
 static const ha_mqtt_entity_spec_t HA_MQTT_ENTITIES[HA_MQTT_ENTITY_COUNT] = {
     {"view", "select", "View", "mdi:view-dashboard", "view", "view", true, NULL, NULL, false, 0, 0, NULL, NULL, false},
     {"screen", "light", "Screen", "mdi:tablet", "screen", "screen", false, "brightness", "brightness", false, 0, 0, NULL, NULL, false},
     {"volume", "number", "Volume", "mdi:volume-high", "volume", "volume", false, NULL, NULL, true, 0, 100, "%", NULL, false},
     {"say", "notify", "Say", "mdi:account-voice", "say", NULL, false, NULL, NULL, false, 0, 0, NULL, NULL, false},
+    {"stop", "button", "Stop sound", "mdi:stop", "stop", NULL, false, NULL, NULL, false, 0, 0, NULL, NULL, false},
     {"wake", "button", "Wake screen", "mdi:gesture-tap", "wake", NULL, false, NULL, NULL, false, 0, 0, NULL, NULL, false},
     {"snapshot", "button", "Take picture", "mdi:camera", "snapshot", NULL, false, NULL, NULL, false, 0, 0, NULL, NULL, true},
     {"camera", "camera", "Camera", NULL, NULL, NULL, false, NULL, NULL, false, 0, 0, NULL, "camera", true},

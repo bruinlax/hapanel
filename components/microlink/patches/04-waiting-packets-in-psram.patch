@@ -1,0 +1,66 @@
+diff --git a/src/ml_derp.c b/src/ml_derp.c
+index d081acb..fafa788 100644
+--- a/src/ml_derp.c
++++ b/src/ml_derp.c
+@@ -486,7 +486,7 @@ static int poll_derp_read(microlink_t *ml, ml_derp_conn_t *d) {
+     }
+     if (frame_type == DERP_FRAME_RECV_PACKET) {
+         memcpy(src_key, buf, 32);
+-        payload = malloc(len - 32);
++        payload = ml_psram_malloc(len - 32);
+         if (payload) {
+             memcpy(payload, buf + 32, len - 32);
+             payload_len = len - 32;
+@@ -612,7 +612,7 @@ esp_err_t ml_derp_queue_send(microlink_t *ml, const uint8_t *dest_key,
+         if (use) d->last_use_ms = now;
+     }
+ 
+-    uint8_t *pkt_data = malloc(len);
++    uint8_t *pkt_data = ml_psram_malloc(len);
+     if (!pkt_data) return ESP_ERR_NO_MEM;
+     memcpy(pkt_data, data, len);
+ 
+diff --git a/src/ml_net_io.c b/src/ml_net_io.c
+index 94238ac..84a1c44 100644
+--- a/src/ml_net_io.c
++++ b/src/ml_net_io.c
+@@ -164,7 +164,7 @@ void ml_net_io_task(void *arg) {
+                                     MSG_DONTWAIT,
+                                     (struct sockaddr *)&src_addr, &addr_len);
+                 if (n <= 0) break;
+-                uint8_t *pkt_data = malloc(n);
++                uint8_t *pkt_data = ml_psram_malloc(n);
+                 if (!pkt_data) break;
+                 memcpy(pkt_data, udp_buf, n);
+                 uint32_t src_ip = ntohl(src_addr.sin_addr.s_addr);
+@@ -180,7 +180,7 @@ void ml_net_io_task(void *arg) {
+             int n = ml_recvfrom(ml->stun_sock, udp_buf, sizeof(udp_buf), 0,
+                              (struct sockaddr *)&src_addr, &addr_len);
+             if (n > 0) {
+-                uint8_t *pkt_data = malloc(n);
++                uint8_t *pkt_data = ml_psram_malloc(n);
+                 if (pkt_data) {
+                     memcpy(pkt_data, udp_buf, n);
+                     ml_rx_packet_t pkt = {
+@@ -204,7 +204,7 @@ void ml_net_io_task(void *arg) {
+             int n = ml_recvfrom(ml->stun_sock6, udp_buf, sizeof(udp_buf), 0,
+                              (struct sockaddr *)&src_addr6, &addr_len);
+             if (n > 0) {
+-                uint8_t *pkt_data = malloc(n);
++                uint8_t *pkt_data = ml_psram_malloc(n);
+                 if (pkt_data) {
+                     memcpy(pkt_data, udp_buf, n);
+                     ml_rx_packet_t pkt = {
+diff --git a/src/ml_zerocopy.c b/src/ml_zerocopy.c
+index eb1b61e..1a11465 100644
+--- a/src/ml_zerocopy.c
++++ b/src/ml_zerocopy.c
+@@ -101,7 +101,7 @@ static void zc_pcb_recv_cb(void *arg, struct udp_pcb *pcb,
+ 
+     } else if (is_stun) {
+         /* STUN → heap-alloc + queue (low frequency, existing path) */
+-        uint8_t *pkt_data = malloc(len);
++        uint8_t *pkt_data = ml_psram_malloc(len);
+         if (pkt_data) {
+             pbuf_copy_partial(p, pkt_data, len, 0);
+             ml_rx_packet_t pkt = {

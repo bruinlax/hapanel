@@ -353,6 +353,15 @@ const char *mqtt_link_use_home_assistant(const char *device_name)
     return NULL;
 }
 
+void mqtt_link_reconnect(void)
+{
+    if (!s_started) return;
+    lock();
+    bool direct = s_client != NULL;   // through Home Assistant, ha_ws.c's connection is the only one
+    unlock();
+    if (direct) restart_client();
+}
+
 bool mqtt_link_via_home_assistant(void) { return store_get_int(K_VIA, 0) == 1; }
 
 void mqtt_link_set_camera_allowed(bool allowed)

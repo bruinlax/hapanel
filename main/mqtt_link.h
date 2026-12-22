@@ -48,6 +48,8 @@ bool mqtt_link_via_home_assistant(void);
 // For the setup page: the stored broker address, user name and device name (never the password); "" when unset.
 void mqtt_link_settings(char *uri, size_t uri_size, char *username, size_t user_size, char *name, size_t name_size);
 bool mqtt_link_has_password(void);
+// Drop the connection to a broker and make it again, if there is one (the way to it has changed).
+void mqtt_link_reconnect(void);
 
 // From the panel's Settings only: allow or stop camera pictures. Stored; off by default.
 void mqtt_link_set_camera_allowed(bool allowed);

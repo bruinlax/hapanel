@@ -1,6 +1,6 @@
 #include "app.h"
 
-const app_t *const APPS[] = {&dashboard_app, &ha_app, &settings_app};
+const app_t *const APPS[] = {&dashboard_app, &ha_app, &photos_app, &settings_app};
 const int APP_COUNT = sizeof(APPS) / sizeof(APPS[0]);
 
 const app_t *app_get(ui_app_t id) {

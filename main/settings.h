@@ -9,6 +9,8 @@
 void settings_open(ui_app_t app);         // at that app's section (the panel's for Home and Settings)
 void settings_open_about(void);
 void settings_open_phone(bool connect);   // straight to the QR code (from an app): for the setup page, or its part for assistants
+void settings_open_photos_page(void);     // the QR code of the page that takes photos, from an app
+bool settings_setting_up(void);           // a page that is used with a phone at hand, or typed on: Wi-Fi, a password, a QR code
 void settings_close(void);                // back to the app they were opened from
 void settings_left(void);                 // another screen takes over: clean up
 bool settings_type(const char *text);     // tests: type into the password field, if it is shown
@@ -24,3 +26,4 @@ lv_obj_t *settings_dropdown(lv_obj_t *row, int width, lv_event_cb_t cb);
 void settings_set_text(lv_obj_t *label, const char *text);   // only when it changed
 void settings_rebuild(void);               // the section again, soon (its rows changed)
 void settings_show_phone(bool connect);    // the QR code page, with Back to the settings
+void settings_show_photos_page(void);      // the same for the page that takes photos

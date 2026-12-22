@@ -2,7 +2,7 @@
 
 A panel can join the owner's MQTT broker, either through its Home Assistant sign-in (no second login) or with a
 broker login of its own, and announce itself with MQTT discovery. Home Assistant then creates a
-device for it with no add-on: View (select), Screen (light: on/off + brightness), Volume, Say (notify), Wake screen,
+device for it with no add-on: View (select), Screen (light: on/off + brightness), Volume, Say (notify), Stop sound, Wake screen,
 and, only while the owner allows it in the panel's Settings, Camera + Take picture. Automations drive the panel
 through these entities ("doorbell rings: show the Front door view"). What the server side can do with it, and an
 example automation: `server/README.md`.
@@ -42,7 +42,7 @@ is unaffected.
   the store; the password is never logged or shown.
 - The camera is off by default and can be allowed only from the panel's Settings (`mqtt_link_set_camera_allowed`).
   Whenever a picture can leave the panel, `camera_indicator(true)` asks the screen to show "camera on". Without a
-  snapshot hook (this firmware has no capture yet) the camera is not announced at all.
+  snapshot hook (this firmware has none: its camera serves assistants only, `AGENT.md`) the camera is not announced at all.
 - The microphone is never exposed: no command, entity or topic for it.
 - Logs name a command, never its payload.
 

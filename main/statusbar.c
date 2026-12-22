@@ -3,6 +3,7 @@
 #include <stdio.h>
 #include <string.h>
 #include "audio.h"
+#include "brightness.h"
 #include "clock.h"
 #include "dash_model.h"
 #include "icons.h"
@@ -172,6 +173,9 @@ lv_obj_t *statusbar_add(lv_obj_t *bar, statusbar_kind_t kind) {
         lv_obj_t *cog = icon(c);
         set_icon(cog, "cog-outline", C_TEXT);
         tappable(cog, on_settings);
+        lv_obj_t *sun = icon(c);
+        set_icon(sun, "brightness-7", C_TEXT);
+        tappable(sun, brightness_opener);
         b->vol = tappable(icon(c), on_panel);
         b->net = icon(c);
         b->vpn = tappable(icon(c), on_panel);

@@ -2,6 +2,7 @@
 // views as tabs (or swipe left and right), the view below it scrolling up and down. Cards are drawn from the
 // configuration (dash.c reads it); states, pictures and rendered markdown come in through dash_lock().
 #include "dash_ui.h"
+#include "camera_view.h"
 #include "dash.h"
 #include "panel_mqtt.h"
 #include "mqtt_link.h"
@@ -62,7 +63,7 @@ static const cJSON *md_cards[DASH_MAX_MARKDOWN];
 static lv_obj_t *md_objs[DASH_MAX_MARKDOWN];
 static int n_md;
 static binding_t *binds;
-static int n_binds, sheet_mark, sheet_slot = -1, drop_slot = -1;
+static int n_binds, sheet_mark;
 static int view, want_view = -1;
 static uint32_t seen_states, seen_markdown, seen_cameras;
 static uint16_t *shown[DASH_MAX_CAMERAS];
@@ -434,10 +435,9 @@ static void thermo_send(void) {
 
 // ---------------------------------------------------------------- the more-info sheet
 static void close_sheet(void) {
+    camera_view_close();
     if (!sheet) return;
     n_binds = sheet_mark;
-    drop_slot = sheet_slot;   // the big picture is no longer fetched (marked in refresh(), which holds the lock)
-    sheet_slot = -1;
     lv_obj_delete_async(sheet);
     sheet = NULL;
 }
@@ -457,6 +457,16 @@ static void open_sheet(const char *entity) {
     sheet_mark = n_binds;
     dash_shared_t *d = dash_lock();
     dash_entity_t *e = dash_store_find(&d->store, entity);
+    if (!strncmp(entity, "camera.", 7)) {   // live video, starting with the picture its card has
+        char name[64];
+        snprintf(name, sizeof(name), "%s", e && e->name[0] ? e->name : object_id(entity));
+        int slot = -1;
+        for (int i = 0; i < d->n_cameras; i++) if (shown[i] && !strcmp(d->cameras[i].entity, entity)) slot = i;
+        dash_unlock();
+        if (slot < 0) camera_view_open(scr, entity, name, NULL, 0, 0);
+        else camera_view_open(scr, entity, name, shown[slot], dsc[slot].header.w, dsc[slot].header.h);
+        return;
+    }
     bool dimmable = e && e->dimmable && !strncmp(entity, "light.", 6);
     dash_unlock();
     // A dimmed backdrop over everything; a tap on it closes.
@@ -467,8 +477,7 @@ static void open_sheet(const char *entity) {
     lv_obj_set_style_bg_opa(sheet, LV_OPA_60, 0);
     lv_obj_add_flag(sheet, LV_OBJ_FLAG_CLICKABLE);
     lv_obj_add_event_cb(sheet, on_close_sheet, LV_EVENT_CLICKED, NULL);
-    bool camera = !strncmp(entity, "camera.", 7);
-    int w = camera ? 800 : 520;
+    int w = 520;
     lv_obj_t *p = card_box(sheet, w);
     stat_cards--;
     lv_obj_center(p);
@@ -488,18 +497,6 @@ static void open_sheet(const char *entity) {
     lv_obj_t *xl = text(x, &lv_font_montserrat_20, C_TEXT, "Close");
     lv_obj_center(xl);
     lv_obj_add_event_cb(x, on_close_sheet, LV_EVENT_CLICKED, NULL);
-    if (camera) {
-        lv_obj_t *img = lv_image_create(p);
-        lv_obj_set_size(img, 760, 424);
-        lv_obj_add_flag(img, LV_OBJ_FLAG_HIDDEN);
-        binding_t *b = bind(B_CAMERA, entity, img);
-        d = dash_lock();
-        if (b) sheet_slot = b->slot = dash_camera_slot(d, entity, 760, 424);
-        if (b) apply(d, b);
-        dash_unlock();
-        dash_cameras_changed();
-        return;
-    }
     lv_obj_t *row = box(p, w - 40);
     lv_obj_set_flex_flow(row, LV_FLEX_FLOW_ROW);
     lv_obj_set_flex_align(row, LV_FLEX_ALIGN_SPACE_BETWEEN, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
@@ -1169,8 +1166,6 @@ static void voice_strip(void) {
 
 static void refresh(lv_timer_t *timer) {
     dash_shared_t *d = dash_lock();
-    if (drop_slot >= 0 && drop_slot < d->n_cameras) d->cameras[drop_slot].wanted = false;
-    drop_slot = -1;
     if (d->pending) {
         close_sheet();
         n_binds = 0;
@@ -1229,6 +1224,14 @@ static void refresh(lv_timer_t *timer) {
     if (config && d->camera_gen != seen_cameras) {
         for (int i = 0; i < d->n_cameras; i++) {
             dash_camera_t *c = &d->cameras[i];
+            for (int b = 0; b < n_binds; b++)   // the last try failed: the picture still shown looks old, and says so
+                if (binds[b].kind == B_CAMERA && binds[b].slot == i) {
+                    lv_obj_set_style_image_opa(binds[b].obj, c->failed ? LV_OPA_40 : LV_OPA_COVER, 0);
+                    if (c->failed && !lv_obj_get_child_count(binds[b].obj))
+                        lv_obj_align(text(binds[b].obj, &lv_font_montserrat_20, C_BAD, "Old picture"), LV_ALIGN_TOP_LEFT, 12, 10);
+                    lv_obj_t *old = lv_obj_get_child(binds[b].obj, 0);
+                    if (old) lv_obj_set_hidden(old, !c->failed);
+                }
             if (!c->ready) continue;
             uint16_t *old = shown[i];
             shown[i] = c->ready;

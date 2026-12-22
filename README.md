@@ -3,7 +3,7 @@
 A wall panel for Claude and for Home Assistant, on the **Guition JC1070P470C**: a 7" 1024 x 600 touch screen with an ESP32-P4, an ESP32-C6
 for Wi-Fi, a microphone and a speaker. Use either app, or both:
 
-- **Claude** (or another LLM with MCP): shows messages on the panel, speaks, and asks to listen. Tap **Claude** on the
+- **Claude** (or another LLM with MCP): shows messages on the panel, speaks, and asks to listen or to see something through its camera. Tap **Claude** on the
   screen, open the page it shows, and copy the configuration into `.mcp.json`. See `docs/AGENT.md`.
 - **Home Assistant**: its dashboards, and voice.
 
@@ -42,16 +42,18 @@ From a shell or a script, **`esp32dash`** uses the same API: `esp32dash ask "Lun
   through your own MQTT broker. Home Assistant then has a device with View (select), Screen (light), Volume, Say
   (notify) and Wake screen, for automations ("doorbell: show the Porch view"). See `docs/HA-MQTT.md`. The microphone
   is never offered to Home Assistant.
-- **Home**: three apps, **Dashboard**, **Home Assistant** and **Settings**, each with its state. The status bar shows
+- **Home**: four apps, **Dashboard**, **Home Assistant**, **Photos** and **Settings**, each with its state. The status bar shows
   Wi-Fi, the VPN (when it is on), volume and the time; every other screen has a Home button at its top left, and Back
   goes to the screen you came from. Settings > Panel > **Start with** chooses the app shown after a restart.
 - **Dashboard**: the assistant's face: the clock on a solid green circle (#00FF00 while an assistant is connected, a deeper green while idle) and what is connected (an assistant through MCP: [docs/AGENT.md](docs/AGENT.md)), with
   **Connect** while nothing is. The time comes from Home Assistant, else from the internet, in the time zone from
-  Settings (set by the first browser that signs in).
+  Settings (set by the first browser that signs in). On some holidays the mascot wears a hat ([docs/WEAR.md](docs/WEAR.md)).
 - **Home Assistant**: its dashboard once signed in; before that, the sign-in QR code and what it heard and answered.
+- **Photos**: a picture frame, and a screen saver with or without a clock. Add photos from a computer, a phone or an assistant;
+  about ten fit on the display: [docs/PHOTOS.md](docs/PHOTOS.md).
 - **Microphone**: its state is always in the status bar: an ear while it listens for "Jarvis", red while it records,
   crossed out when off; Settings > Panel > **Mute the microphone** turns it off at the lowest level.
-- **Settings**: a section each for the panel, the Dashboard (the assistants, each with its own key), Home Assistant, and
+- **Settings**: a section each for the panel, the Dashboard (the assistants, each with its own key), Home Assistant, Photos, and
   About. How an app is made: [docs/APPS.md](docs/APPS.md).
 - **Wake word "Jarvis"**: Home Assistant answers while it is up, otherwise OpenAI with a saved key ([docs/VOICE.md](docs/VOICE.md)).
 - **Wi-Fi setup**: with no Wi-Fi settings, it opens a hotspot named `hapanel-XXXXXX`. Scan the QR code on screen,
@@ -76,8 +78,9 @@ From a shell or a script, **`esp32dash`** uses the same API: `esp32dash ask "Lun
   too; one whose chat models cannot speak can use a separate speech model (`AICONFIG speech <model>`).
 - **An LLM on the panel, if you like**: an MCP server on your computer (`mcp/`) lets an assistant such as Claude show a
   message, speak, or ask to listen. It hears you only after you press Allow on the panel, each time. See `docs/AGENT.md`.
-- **Speaker**: answers come from Home Assistant's text to speech as WAV. `PLAY <url>` plays any WAV and
-  `SAY <text>` speaks a sentence. The volume has a cap.
+- **Speaker**: 48 kHz output. `PLAY <url>` plays a WAV or an MP3 as it downloads (any rate, mixed to mono),
+  `STOP` stops it, and `SAY <text>` speaks a sentence. Answers come from Home Assistant's text to speech. The
+  volume has a cap. The microphone is filtered and decimated to 16 kHz for the wake word and speech-to-text.
 - **Updates with a way back**: updates are signed and sent over the network. A new firmware must start properly
   and reach the network within three minutes, or the panel returns to the previous one by itself. `GOBACK` returns
   to the previous firmware on request.
@@ -120,12 +123,13 @@ tools/update.py goback  --host PANEL_IP --key-file console.key
 
 | Command | What it does |
 |---|---|
-| `STATUS` | one JSON line: version, slot, update state, previous firmware, why it last restarted, Wi-Fi, Home Assistant, voice state and the last turn's timings and error (no words, no audio), the dashboard (views, the view shown, cards, pictures, entities, a problem in words, which dashboard, forecast entries), the Home Assistant device link (`mqtt`), the tailnet (`tailnet`: state and 100.x address, never the key), the clock and backlight, memory (`heap_internal`, `heap_internal_min` = the lowest since start, `heap_internal_largest`, `lvgl_internal`), `crashes` (crash resets in a row), `rtc_boots` (starts since the last power cut, from RTC memory). The log also has `MEM` lines: internal RAM after each start-up step, each time its lowest point drops by 4 KB (`MEM lower`), and each time the largest free block does (`MEM block`) |
+| `STATUS` | one JSON line: version, slot, update state, previous firmware, why it last restarted, Wi-Fi, Home Assistant, voice state and the last turn's timings and error (no words, no audio), the link to the Wi-Fi co-processor since the start (`link_bad_reads` = arrived damaged, `link_late_reads` = thrown away because the one before was still being read, `link_no_answer` = requests without an answer, `link_restarts`), the dashboard (views, the view shown, cards, pictures, entities, a problem in words, which dashboard, forecast entries), the Home Assistant device link (`mqtt`), the tailnet (`tailnet`: state and 100.x address, never the key), the clock and backlight, memory (`heap_internal`, `heap_internal_min` = the lowest since start, `heap_internal_largest`; `heap_usable`, `heap_usable_min`, `heap_usable_largest` = the same without the 39 KB that DMA cannot reach, the figures to watch; `lvgl_internal`), `crashes` (crash resets in a row), `rtc_boots` (starts since the last power cut, from RTC memory). The log also has `MEM` lines: internal RAM after each start-up step, each time its lowest point drops by 4 KB (`MEM lower`), and each time the largest free block does (`MEM block`) |
 | `VOLUME 0..100` | speaker volume (capped by `CONFIG_HAPANEL_SPEAKER_VOLUME_MAX`) |
 | `WAKE ON` / `WAKE OFF` | the wake word |
 | `ASK` | start a voice turn without the wake word |
 | `SAY <text>` | speak a sentence through Home Assistant's text to speech |
-| `PLAY <url>` | play a WAV from a URL |
+| `PLAY <url>` | play a WAV or MP3 from a URL |
+| `STOP` | stop what plays |
 | `TONES` | a short test melody |
 | `GOBACK` | restart into the previous firmware |
 | `SIGNOUT` | forget the Home Assistant sign-in |
@@ -153,8 +157,9 @@ openssl ecparam -name prime256v1 -genkey -noout -out ~/.config/hapanel/signing-k
 tools/build.sh 0.1.0
 ```
 
-This writes `dist/hapanel-v0.1.0.bin` (the app), `-signed.bin` (what updates send) and `-flash.bin` (a whole flash
-image for a blank board or the emulator). The panel accepts only updates signed with the key it was built with.
+This writes `dist/hapanel-v0.1.0.bin` (the app), `-signed.bin` (what updates send), `-factory.bin` (the same firmware
+without the wake word, small enough for the factory slot) and `-flash.bin` (a whole flash image for a blank board or the
+emulator: the app in the first update slot, which starts, and `-factory.bin` in the factory slot). The panel accepts only updates signed with the key it was built with.
 
 A blank board is flashed once over USB. This writes the whole start of the flash, settings included, so use it only
 on a board that has nothing to keep; after that, use `tools/update.py update`:
@@ -163,7 +168,8 @@ on a board that has nothing to keep; after that, use `tools/update.py update`:
 esptool.py --chip esp32p4 -p /dev/ttyACM0 write_flash 0x0 dist/hapanel-v0.1.0-flash.bin
 ```
 
-The flash layout is in `partitions.csv`: factory 3 MB, two 6 MB update slots, NVS.
+The flash layout is in `partitions.csv`: factory 3 MB, two 6 MB update slots, NVS. The factory
+image runs only when neither update slot does; it keeps the settings, and an update or `GOBACK` leads back.
 
 ## Tests
 
@@ -174,11 +180,12 @@ The flash layout is in `partitions.csv`: factory 3 MB, two 6 MB update slots, NV
   client that runs a voice turn the way the firmware does (`client.py`).
 - `test/ha/dashboard.py`: gives the test Home Assistant its demo entities, `test/fixtures/dashboard.json` (invented
   names) as the default dashboard and `test/fixtures/dashboard-extras.json` as a second one.
-- `test/tailnet/`: a throwaway Headscale and one Tailscale client in Docker (`start.sh`), for the emulator's
+- `test/tailnet/`: a throwaway Headscale and one Tailscale client in Docker (`start.sh`; `PEERS=45` for a tailnet of that many,
+  `SECOND=1` for another server to move to), for the emulator's
   `tailnet` scenario. That scenario needs an image built with `test/tailnet/insecure.sdkconfig` added
   (`HAPANEL_SDKCONFIG_EXTRA`), because the test server's certificate comes from a private CA; never ship one.
 - `test/emulator/`: the whole board in Espressif's esp-emu (P4, C6 Wi-Fi, display, codec, microphone and speaker):
-  booting and the setup screen, updates and the way back, sign-in plus voice against the test Home Assistant, and
+  booting and the setup screen, updates and the way back, an update over the cable (`cable`), sign-in plus voice against the test Home Assistant, and
   the dashboard (`dash`: views, live states, a toggle from the screen, camera pictures; `dashshot`: pictures of every
   view of whatever dashboard the test Home Assistant has; `extras`: choosing a dashboard, thermostats, weather and
   navigation), and the panel as a Home Assistant device (`mqtt`: through
@@ -189,6 +196,11 @@ The flash layout is in `partitions.csv`: factory 3 MB, two 6 MB update slots, NV
   are told to; only a browser shows what browsers send, so a release runs every scenario, `browser` included, on the
   exact image before it is sent.
 - `test/host/run_ha_mqtt.sh`: the MQTT messages, in C and against the `server/` package.
+
+## A display with somebody else's key
+
+A display accepts network updates only from the key its firmware was built with. To move one to your own build, keeping
+its Wi-Fi and settings, update it once over the USB cable: [docs/CABLE_UPDATE.md](docs/CABLE_UPDATE.md).
 
 ## Going back to the firmware that was there before
 
@@ -214,19 +226,21 @@ main/            firmware
   net.c          Wi-Fi, Ethernet, hotspot     web.c      the device's web page (Wi-Fi, sign-in)
   ha_auth.c      OAuth sign-in and tokens     ha_ws.c    the Home Assistant websocket
   assist.c       voice turns                  wake.c     microphone and wake word
-  audio.c        ES8311 codec                 player.c   WAV playback from URLs
+  audio.c        ES8311 codec                 player.c   WAV/MP3 playback from URLs
   console.c      USB and network console      update.c   updates, confirmation, going back
   dash.c         dashboard data (config, states, pictures, taps)
   dash_ui.c      the dashboard screen         lv_mem_psram.c  LVGL's memory in PSRAM
   clock.c        time, clock, brightness      statusbar.c     the top bar's status items
+  brightness.c   the brightness slider
   mqtt_link.c, mqtt_via_ha.c, panel_mqtt.c, ha_mqtt.c   the panel as a Home Assistant device
   agent.c, agent_ui.c, agent_req.c   an LLM's messages and requests to listen
   web_auth.c     the setup page's code and session
-  tailnet.c      Tailscale (MicroLink), off unless joined; ml_stacks.h moves two of its task stacks to PSRAM
   oauth.c, ha_msg.c, wav.c, dash_model.c, ha_ws_table.c, json_depth.c, web_auth.c   pure logic with host tests
+components/      libraries copied from tagged releases of a shared collection: tailnet (Tailscale and Headscale) on microlink.
+                 Never edited here: tools/kit.sh checks them and copies a newer release
 tools/           build, sign, update, fonts
 test/            host tests, test Home Assistant, emulator, throwaway tailnet
-docs/            SECURITY.md, ROADMAP.md, TAILSCALE.md, HA-MQTT.md, HA-ENTITIES.md
+docs/            PHOTOS.md, CABLE_UPDATE.md, SECURITY.md, ROADMAP.md, TAILSCALE.md, HA-MQTT.md, HA-ENTITIES.md, WEAR.md
 mcp/             the MCP server for an LLM (docs/AGENT.md)
 spec/, server/   the Home Assistant device's command set, and a Python package that checks and drives it
 ```

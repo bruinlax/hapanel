@@ -44,6 +44,9 @@ static bool apply(const panel_cmd_t *cmd, void *ctx)
         return assist_say(cmd->text);
     case PANEL_CMD_PLAY:
         return player_queue_url(cmd->text);
+    case PANEL_CMD_STOP:
+        player_stop();
+        return true;
     default:
         ESP_LOGW(TAG, "%s is not handled here", panel_cmd_name(cmd->kind));
         return false;

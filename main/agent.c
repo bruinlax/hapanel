@@ -1,6 +1,12 @@
+#include "stacks.h"
 #include "agent.h"
+#include "agent_choose.h"
+#include "agent_look.h"
 #include "assist.h"
 #include "agent_keys.h"
+#include "photo_api.h"
+#include "clock.h"
+#include "mqtt_link.h"
 #include "audio.h"
 #include "privacy.h"
 #include "lwip/sockets.h"
@@ -12,11 +18,13 @@
 #include "clock.h"
 #include "console.h"
 #include "json_depth.h"
+#include "mascot_view.h"
 #include "player.h"
 #include "status.h"
 #include "vad.h"
 #include "wake.h"
 #include <stdio.h>
+#include "esp_attr.h"
 #include <stdlib.h>
 #include <string.h>
 #include "esp_heap_caps.h"
@@ -47,8 +55,9 @@ static SemaphoreHandle_t lock;
 static QueueHandle_t jobs;
 // Everything below is under `lock`.
 static struct { uint8_t *data; size_t size, have; } upload;
-static struct { uint32_t id; bool showing, dismissed; agent_req_t req; } message;
-static struct {
+static EXT_RAM_BSS_ATTR struct { uint32_t id; bool showing, dismissed; int64_t since; agent_req_t req; } message;
+static uint32_t prompt_ids;   // of requests to listen and of questions (agent_choose.c)
+static EXT_RAM_BSS_ATTR struct {
     uint32_t id;
     listen_t state;
     int64_t since;            // when it entered this state
@@ -64,6 +73,7 @@ static struct { uint32_t id; speaker_t state; char error[64]; } speaker;
 static struct { uint32_t id; int64_t seen; char name[AGENT_FROM_MAX + 1], key[9], ip[16]; } clients[6];
 static int64_t key_seen[AGENT_KEYS_MAX];   // when a key was last used, by its place in ids below
 static char key_ids[AGENT_KEYS_MAX][9];
+static struct { int face; bool once, had_clients; unsigned round; } shown_face = {.face = -1};
 static volatile bool focus;
 static bool usb_now;   // the command being run came over USB (agent_command)
 #define N_CLIENTS (sizeof(clients) / sizeof(clients[0]))
@@ -96,6 +106,10 @@ static void expire(void) {   // with the lock held
     // A prompt waits for its answer, unless the assistant gave it a time.
     if (listening.state == L_ASKING && listening.req.expires > 0 && age > listening.req.expires * 1000000LL) enter(L_EXPIRED);
     if (listening.state == L_READY && age > KEEP_US) { wipe_recording(); enter(L_EXPIRED); }
+    if (message.showing && message.req.expires > 0 && esp_timer_get_time() - message.since > message.req.expires * 1000000LL) {
+        message.showing = false;
+        memset(&message.req, 0, sizeof(message.req));
+    }
 }
 
 // ---------------------------------------------------------------- the screen's side
@@ -113,7 +127,14 @@ agent_mode_t agent_view(uint32_t *id, int *left) {
         m = AGENT_SHOW_RECORDING; *id = listening.id;
         *left = listening.req.seconds - (int)(age / 1000000);
         if (*left < 0) *left = 0;
-    } else if (message.showing) { m = AGENT_SHOW_MESSAGE; *id = message.id; }
+    } else if (agent_choose_view(id, left)) m = AGENT_SHOW_CHOICES;
+    else {   // a message waits while a picture is taken, and comes in front of a watch
+        uint32_t seq = 0;
+        int n = 0;
+        bool aside, look = agent_look_view(&seq, &n, &aside);
+        if (message.showing && (!look || aside)) { m = AGENT_SHOW_MESSAGE; *id = message.id; }
+        else if (look) { m = AGENT_SHOW_LOOK; *id = seq; *left = n; }
+    }
     give();
     return m;
 }
@@ -122,7 +143,19 @@ void agent_view_full(agent_view_t *out) {
     out->mode = agent_view(&out->id, &out->left);
     take();
     if (out->mode == AGENT_SHOW_MESSAGE) out->req = message.req;
-    else out->req = listening.req;
+    else if (out->mode == AGENT_SHOW_CHOICES) {   // the question itself: agent_choose_ui.c
+        agent_question_t q;
+        memset(&out->req, 0, sizeof(out->req));
+        if (agent_choose_get(&q)) memcpy(out->req.from, q.from, sizeof(out->req.from));
+        memset(&q, 0, sizeof(q));
+    } else if (out->mode == AGENT_SHOW_LOOK) {    // the rest: agent_look_ui.c
+        look_t l;
+        int left;
+        agent_look_get_rules(&l, &left);
+        memset(&out->req, 0, sizeof(out->req));
+        snprintf(out->req.from, sizeof(out->req.from), "%s", l.kind == LOOK_SHOW ? "Show the assistant something" : l.req.from);
+        memset(&l, 0, sizeof(l));
+    } else out->req = listening.req;
     out->seconds = listening.req.seconds;
     give();
 }
@@ -211,6 +244,28 @@ void agent_forget_key(const char *id) {   // NULL: every key
     take();
     for (int i = 0; i < (int)N_CLIENTS; i++) if (!id || !strcmp(clients[i].key, id)) memset(&clients[i], 0, sizeof(clients[i]));
     give();
+    agent_look_forget_key(id);
+}
+
+bool agent_client_here(uint32_t id) {
+    bool here = false;
+    take();
+    for (int i = 0; i < (int)N_CLIENTS; i++) here |= clients[i].seen && clients[i].id == id && esp_timer_get_time() - clients[i].seen <= GONE_US;
+    give();
+    return here;
+}
+
+static const char *this_key(void) { return usb_now ? "usb" : console_agent_key_id(); }
+
+static void this_name(char *out, size_t size) {   // of the program that sends this command, as well as it is known
+    int64_t best = 0;
+    agent_key_t k;
+    snprintf(out, size, "%s", agent_key_get(this_key(), &k) ? k.name : "The assistant");
+    memset(&k, 0, sizeof(k));
+    take();
+    for (int i = 0; i < (int)N_CLIENTS; i++)
+        if (clients[i].seen > best && !strcmp(clients[i].key, this_key())) { best = clients[i].seen; snprintf(out, size, "%s", clients[i].name); }
+    give();
 }
 
 const char *agent_listen_result(uint32_t id) {   // how a request to listen ended, for the screen
@@ -227,6 +282,37 @@ sound_t agent_sound(void) {
     return (sound_t)note_sound;
 }
 void agent_set_sound(sound_t s) { note_sound = s; store_set_int("agent_sound", s); printf("AGENT notification sound %s\n", sound_names[s]); }
+
+int agent_face(bool *once, unsigned *round) {
+    char who[96];
+    int n = agent_clients(who, sizeof(who));
+    take();
+    if (!n && shown_face.had_clients) shown_face.face = -1;   // the last assistant has gone, and its face with it
+    shown_face.had_clients = n > 0;
+    *once = shown_face.once; *round = shown_face.round;
+    int f = shown_face.face;
+    give();
+    return f;
+}
+// FACE <name> [once|hold]; FACE CLEAR. A prompt, a recording or a message on the panel always wins (mascot.c).
+static const char *face(const char *args, int fd) {
+    char name[ROUTINE_NAME], how[8] = "once", tail;
+    int n = sscanf(args, "%15s %7s %c", name, how, &tail), f = -1;
+    if (n < 1 || n > 2 || (strcmp(how, "once") && strcmp(how, "hold"))) return "bad-face";
+    if (strcmp(name, "CLEAR") && (f = mascot_face_find(name)) < 0) return "no-such-face";
+    take();
+    shown_face.face = f; shown_face.once = !strcmp(how, "once"); shown_face.round++;
+    give();
+    console_printf(fd, "OK\n");
+    return NULL;
+}
+
+// WEAR auto|off|<name>: what the mascot wears, as in Settings (docs/WEAR.md).
+static const char *wear(const char *what, int fd) {
+    if (!mascot_wear_set(what)) return "nothing-like-that";
+    console_printf(fd, "OK\n");
+    return NULL;
+}
 
 bool agent_take_focus(void) { bool f = focus; focus = false; return f; }
 
@@ -336,7 +422,7 @@ static bool unseal(const uint8_t key[32], const char *what, const uint8_t *in, s
     return ok;
 }
 
-static bool seal(const uint8_t key[32], const char *what, const uint8_t *in, size_t len, uint8_t *out) {
+bool agent_seal(const uint8_t key[32], const char *what, const uint8_t *in, size_t len, uint8_t *out) {
     psa_key_id_t k = import(key, PSA_KEY_USAGE_ENCRYPT);
     size_t n = 0;
     esp_fill_random(out, 12);
@@ -378,7 +464,7 @@ static const char *get(const char *args, int fd, const uint8_t key[32]) {
     else {
         len = bytes - at > CHUNK_MAX ? CHUNK_MAX : bytes - at;
         snprintf(what, sizeof(what), "get %u %u %u", (unsigned)id, (unsigned)at, (unsigned)len);
-        if (!seal(key, what, (const uint8_t *)listening.pcm + at, len, box)) why = "seal";
+        if (!agent_seal(key, what, (const uint8_t *)listening.pcm + at, len, box)) why = "seal";
     }
     give();
     if (why) return why;
@@ -413,17 +499,18 @@ static const char *request(agent_req_kind_t kind, int fd) {
     if (!why && kind == AGENT_REQ_SHOW) {
         message.req = *r;
         message.showing = true; message.dismissed = false;
+        message.since = esp_timer_get_time();
         id = ++message.id;
         if (r->sound) notify_sound();
     } else if (!why && kind == AGENT_REQ_LISTEN) {
         if (privacy_muted()) why = "muted";
-        else if (listening.state == L_ASKING || listening.state == L_RECORDING || speaker.state == S_BUSY || !voice_idle()) why = "busy";
+        else if (listening.state == L_ASKING || listening.state == L_RECORDING || agent_choose_waiting() || agent_look_busy() || speaker.state == S_BUSY || !voice_idle()) why = "busy";
         else if (listening.denied_at && esp_timer_get_time() - listening.denied_at < AFTER_DENY_US) why = "denied-recently";
         else if (!audio_ok()) why = "no-microphone";
         else {
             wipe_recording();
             listening.req = *r;
-            id = ++listening.id;
+            id = listening.id = ++prompt_ids;
             enter(L_ASKING);
         }
     } else if (!why) {
@@ -444,6 +531,36 @@ static const char *request(agent_req_kind_t kind, int fd) {
     if (why) return why;
     if (kind != AGENT_REQ_SAY) screen_wake();
     console_printf(fd, "OK %u\n", (unsigned)id);
+    return NULL;
+}
+
+static const char *ask(int fd) {   // a question with choices: no microphone and no sound
+    take();
+    expire();
+    const char *why = !upload.data || upload.have != upload.size ? "incomplete"
+                    : listening.state == L_ASKING || listening.state == L_RECORDING || agent_look_busy() ? "busy"
+                    : agent_choose_request((const char *)upload.data, upload.have, prompt_ids + 1);
+    unsigned id = why ? 0 : ++prompt_ids;
+    drop_upload();
+    give();
+    if (why) return why;
+    screen_wake();
+    console_printf(fd, "OK %u\n", id);
+    return NULL;
+}
+
+static const char *look(int fd, bool watch) {   // the camera: agent_look.c
+    take();
+    expire();
+    const char *why = !upload.data || upload.have != upload.size ? "incomplete"
+                    : listening.state == L_ASKING || listening.state == L_RECORDING || agent_choose_waiting() ? "busy"
+                    : agent_look_request((const char *)upload.data, upload.have, watch, this_key(), prompt_ids + 1);
+    unsigned id = why ? 0 : ++prompt_ids;
+    drop_upload();
+    give();
+    if (why) return why;
+    screen_wake();
+    console_printf(fd, "OK %u\n", id);
     return NULL;
 }
 
@@ -468,7 +585,16 @@ static const char *play(int fd) {
 }
 
 static void state(int fd) {
+    static EXT_RAM_BSS_ATTR char names[768];   // always the same
     char err[140];
+    uint32_t aid;
+    const char *as;
+    int choice;
+    agent_choose_state(&aid, &as, &choice);
+    mascot_face_names(names, sizeof(names));
+    char wears[160] = "";
+    for (int i = 0; i < mascot_wear_count() && strlen(wears) + ROUTINE_NAME + 4 < sizeof(wears); i++)
+        snprintf(wears + strlen(wears), sizeof(wears) - strlen(wears), "%s\"%s\"", i ? "," : "", mascot_wear_name(i));
     take();
     expire();
     json_escape(err, sizeof(err), speaker.error);
@@ -476,10 +602,14 @@ static void state(int fd) {
     const char *ls = listen_names[listening.state], *ss = speaker_names[speaker.state];
     const char *ms = message.showing ? "showing" : message.dismissed ? "dismissed" : "none";
     unsigned bytes = listening.samples * sizeof(int16_t);
+    char looks[260];
+    agent_look_state(looks, sizeof(looks));
+    const char *fn = mascot_face_name(shown_face.once ? -1 : shown_face.face);
     give();
     console_printf(fd, "{\"type\":\"agent\",\"api\":1,\"listen\":{\"id\":%u,\"state\":\"%s\",\"bytes\":%u,\"rate\":%d},"
-                       "\"message\":{\"id\":%u,\"state\":\"%s\"},\"speaker\":{\"id\":%u,\"state\":\"%s\",\"error\":\"%s\"},"
-                       "\"camera\":false}\n", lid, ls, bytes, AUDIO_RATE, mid, ms, sid, ss, err);
+                       "\"ask\":{\"id\":%u,\"state\":\"%s\",\"choice\":%d},\"message\":{\"id\":%u,\"state\":\"%s\"},\"speaker\":{\"id\":%u,\"state\":\"%s\",\"error\":\"%s\"},"
+                       "\"face\":{\"held\":\"%s\",\"names\":[%s]},\"wear\":{\"set\":\"%s\",\"now\":\"%s\",\"names\":[%s]},%s,\"camera\":%s}\n", lid, ls, bytes, AUDIO_RATE, (unsigned)aid, as, choice, mid, ms, sid, ss, err, fn, names, mascot_wear_get(), mascot_wear_now(), wears, looks,
+                       agent_look_allowed() ? "true" : "false");
 }
 
 // HERE <8 hex digits, this run of the program> <its clock, seconds since 1970> <name>; BYE <the same digits>
@@ -501,7 +631,7 @@ static const char *presence(const char *line, int fd) {
         clients[slot].id = id;
         clients[slot].seen = esp_timer_get_time();
         agent_screen_text(line + 5 + at, clients[slot].name, sizeof(clients[slot].name), false);
-        snprintf(clients[slot].key, sizeof(clients[slot].key), "%s", usb_now ? "usb" : console_agent_key_id());
+        snprintf(clients[slot].key, sizeof(clients[slot].key), "%s", this_key());
         agent_key_t k;   // a client that gave no name of its own: the name given to its key
         if (!strcmp(clients[slot].name, "MCP client") && agent_key_get(clients[slot].key, &k))
             snprintf(clients[slot].name, sizeof(clients[slot].name), "%s", k.name);
@@ -558,7 +688,7 @@ static const char *get64(const char *args, int fd) {
 }
 
 static void note_key(void) {
-    const char *id = usb_now ? "usb" : console_agent_key_id();
+    const char *id = this_key();
     if (!id[0]) return;
     int free_at = -1, oldest = 0;
     take();
@@ -571,6 +701,32 @@ static void note_key(void) {
     snprintf(key_ids[i], sizeof(key_ids[i]), "%s", id);
     key_seen[i] = esp_timer_get_time();
     give();
+}
+
+// BRIGHTNESS <1-100>: the screen's, as its slider and Home Assistant set it. Wakes the screen.
+static const char *set_brightness(const char *v, int fd) {
+    int percent;
+    char tail;
+    if (sscanf(v, "%d%c", &percent, &tail) != 1 || percent < 1 || percent > 100) return "bad-value";
+    screen_set_brightness(percent);
+    mqtt_link_state_changed();
+    console_printf(fd, "OK %d\n", screen_brightness());
+    return NULL;
+}
+
+// The photos (photo_api.c). An upload is taken out of the lock: decoding and storing it takes a moment.
+static const char *photos(const char *args, int fd, const uint8_t *key) {
+    if (strncmp(args, " ADD ", 5)) return photo_api(args, fd, key, NULL, 0);
+    take();
+    bool whole = upload.data && upload.have == upload.size;
+    uint8_t *data = whole ? upload.data : NULL;
+    size_t len = upload.have;
+    if (whole) upload.data = NULL;
+    drop_upload();
+    give();
+    const char *why = whole ? photo_api(args, fd, key, data, len) : "incomplete";
+    heap_caps_free(data);
+    return why;
 }
 
 bool agent_command(const char *line, int fd, const uint8_t key[32]) {
@@ -586,6 +742,10 @@ bool agent_command(const char *line, int fd, const uint8_t key[32]) {
     else if (!key && !strncmp(line, "GET64 ", 6)) why = get64(line + 6, fd);
     else if (!strcmp(line, "STATE")) state(fd);
     else if (!strncmp(line, "HERE ", 5) || !strncmp(line, "BYE ", 4)) why = presence(line, fd);
+    else if (!strncmp(line, "FACE ", 5)) why = face(line + 5, fd);
+    else if (!strncmp(line, "WEAR ", 5)) why = wear(line + 5, fd);
+    else if (!strcmp(line, "BRIGHTNESS")) console_printf(fd, "OK %d\n", screen_brightness());
+    else if (!strncmp(line, "BRIGHTNESS ", 11)) why = set_brightness(line + 11, fd);
     else if (!strcmp(line, "FOCUS")) { focus = true; console_printf(fd, "OK\n"); }
     else if (!strncmp(line, "BEGIN ", 6)) {
         unsigned size;
@@ -602,14 +762,23 @@ bool agent_command(const char *line, int fd, const uint8_t key[32]) {
     else if (!strcmp(line, "SHOW")) why = request(AGENT_REQ_SHOW, fd);
     else if (!strcmp(line, "SAY")) why = request(AGENT_REQ_SAY, fd);
     else if (!strcmp(line, "LISTEN")) why = request(AGENT_REQ_LISTEN, fd);
+    else if (!strcmp(line, "ASK")) why = ask(fd);
     else if (!strcmp(line, "PLAY")) why = play(fd);
+    else if (!strcmp(line, "LOOK") || !strcmp(line, "WATCH")) why = look(fd, line[0] == 'W');
+    else if (!strncmp(line, "PIC ", 4)) why = key ? agent_look_get(line + 4, fd, this_key(), key) : "usb-use-pic64";
+    else if (!key && !strncmp(line, "PIC64 ", 6)) why = agent_look_get(line + 6, fd, this_key(), NULL);
+    else if (!strncmp(line, "PHOTOS", 6) && (!line[6] || line[6] == ' ')) why = photos(line + 6, fd, key);
     else if (!strncmp(line, "GET ", 4)) why = get(line + 4, fd, key);
     else if (!strncmp(line, "DROP ", 5) || !strncmp(line, "CANCEL ", 7)) {   // done with a recording / withdraw a request
         bool drop = line[0] == 'D';
         unsigned id;
         n = sscanf(line + (drop ? 5 : 7), "%u%c", &id, &tail);
+        char by[AGENT_FROM_MAX + 1];
+        this_name(by, sizeof(by));
         take();
-        if (n != 1 || id != listening.id) why = "no-recording";
+        if (n == 1 && agent_look_done(id, this_key(), by, drop)) {}   // a look through the camera
+        else if (n == 1 && !drop && agent_choose_cancel(id)) {}   // a question
+        else if (n != 1 || id != listening.id) why = "no-recording";
         else if (listening.state == L_READY) { wipe_recording(); enter(L_NONE); }
         else if (!drop && listening.state == L_ASKING) enter(L_CANCELLED);
         else if (!drop && listening.state == L_RECORDING) listening.cancel = true;
@@ -622,7 +791,9 @@ bool agent_command(const char *line, int fd, const uint8_t key[32]) {
 
 void agent_start(void) {
     lock = xSemaphoreCreateMutex();
+    agent_choose_start();
+    agent_look_start();
     jobs = xQueueCreate(2, sizeof(job_t));
     box = heap_caps_malloc(CHUNK_MAX + AGENT_SEAL_EXTRA, MALLOC_CAP_SPIRAM);
-    xTaskCreatePinnedToCore(task, "agent", 8192, NULL, 5, NULL, 0);
+    task_in_psram(task, "agent", 8192, 5, NULL, 0);
 }

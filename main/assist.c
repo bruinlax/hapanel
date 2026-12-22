@@ -1,3 +1,4 @@
+#include "stacks.h"
 #include "assist.h"
 #include "ha_ws.h"
 #include "ha_auth.h"
@@ -254,5 +255,5 @@ void assist_start(void) {
     requests = xQueueCreate(2, sizeof(request_t));
     events = xQueueCreateWithCaps(16, sizeof(assist_event_t), MALLOC_CAP_SPIRAM);
     voice(VOICE_IDLE);
-    xTaskCreatePinnedToCore(task, "assist", 8192, NULL, 5, NULL, 0);
+    task_in_lp(task, "assist", 8192, 5, NULL, 0);
 }

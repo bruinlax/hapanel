@@ -93,7 +93,7 @@ the panel goes back to the previous firmware by itself. A refused or broken-off 
 it wrote, so nothing can select it later.
 
 After that, three crashes or watchdog resets in a row, each within 5 minutes of starting, also send the panel back to
-the previous firmware, if there is a usable one there. The count lives in RTC memory, which keeps its values across a
+the previous firmware, or, when there is no usable one, to the factory image if that is hapanel too. The count lives in RTC memory, which keeps its values across a
 restart but not a power cut (`STATUS` `rtc_boots` counts the starts it has seen, so above 1 shows it was kept).
 
 **Older versions are accepted.** Any image signed with the update key is accepted, older ones too. That is
@@ -125,8 +125,10 @@ install anything.
 
 ## Privacy
 
-- Off by default: the OpenAI assistant (needs a key and a choice), the Home Assistant device link (MQTT). There is no
-  camera support.
+- Off by default: the OpenAI assistant (needs a key and a choice), the Home Assistant device link (MQTT).
+- The camera serves connected assistants only, each time after Allow on the panel, with its live picture and a red CAMERA ON
+  sign on the screen all along; a single picture leaves only after Send (`AGENT.md`, Camera). It is never exposed to Home Assistant or
+  over HTTP, and nothing it sees is stored. Settings > Dashboard > Camera for assistants turns it off altogether.
 - An LLM with the console key can ask to listen (`AGENT.md`). Someone must press Allow on the panel for each recording;
   the recording goes, encrypted, to the computer that asked.
 - The microphone is never exposed as an entity or over MQTT. Whenever it may hear, the status bar (on every screen) says so:
@@ -134,6 +136,9 @@ install anything.
   microphone is read: nothing is read before the sign is drawn, nothing is kept unless the red sign was up first, and
   recording turns the backlight on (also after "screen off" from Home Assistant). With the wake word off it is not read
   at all (`AGENT.md`, The microphone sign). With the screen off, the wake word still listens, keeping nothing.
+- Photos stay on the display (or its memory card) until they are deleted, and are not encrypted there. An assistant's key can
+  add, look at and delete all of them; the phone page needs its code. Place, camera and date are taken out before they are sent,
+  and again by the display. Their names are not logged. A card is only ever formatted by touches on the display.
 - What assistants show (messages, prompts, recordings) is in memory only and gone after a restart; no crash dumps are written.
 - Logs and `STATUS` hold no words of a voice turn, no audio and no passwords, tokens or keys: only lengths and timings
   of the last voice turn (and the names listed under "The network console").

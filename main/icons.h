@@ -1,6 +1,6 @@
 // Material Design Icons (Pictogrammers, Apache 2.0) as UTF-8 strings for the fonts in fonts/ (tools/make_fonts.sh).
 // mdi_36 has all of these; mdi_96 has microphone, microphone-off, account-voice, dots-horizontal, volume-high,
-// alert-circle-outline, cloud-off-outline, view-dashboard, home-assistant and cog.
+// alert-circle-outline, cloud-off-outline, view-dashboard, home-assistant, cog and image.
 #pragma once
 #include "lvgl.h"
 
@@ -36,9 +36,21 @@ LV_FONT_DECLARE(mdi_96);
 #define MDI_SLEEP            "\xF3\xB0\x92\xB2"   // sleep
 #define MDI_INFO             "\xF3\xB0\x8B\xBD"
 #define MDI_DELETE           "\xF3\xB0\xA7\xA7"
+#define MDI_FULLSCREEN_EXIT  "\xF3\xB0\x8A\x94"
 #define MDI_CLOSE            "\xF3\xB0\x85\x96"
 #define MDI_ROBOT            "\xF3\xB0\x9A\xA9"
 #define MDI_HOME             "\xF3\xB0\x8B\x9C"
 #define MDI_DASHBOARD        "\xF3\xB0\x95\xAE"   // view-dashboard
 #define MDI_LINK             "\xF3\xB0\x8C\xB7"
 #define MDI_LINK_OFF         "\xF3\xB0\x8C\xB8"
+#define MDI_IMAGE                "\xF3\xB0\x8B\xA9"
+#define MDI_PLAY                 "\xF3\xB0\x90\x8A"
+#define MDI_PAUSE                "\xF3\xB0\x8F\xA4"
+#define MDI_PREVIOUS             "\xF3\xB0\x92\xAE"   // skip-previous
+#define MDI_NEXT                 "\xF3\xB0\x92\xAD"   // skip-next
+#define MDI_GRID                 "\xF3\xB0\x95\xB0"   // view-grid
+#define MDI_SHUFFLE              "\xF3\xB0\x92\x9D"
+#define MDI_CARD                 "\xF3\xB0\x9F\x9C"   // micro-sd
+#define MDI_PLUS                 "\xF3\xB0\x90\x95"
+#define MDI_BRIGHTNESS           "\xF3\xB0\x83\xA0"   // brightness-7: a sun
+#define MDI_CELLPHONE            "\xF3\xB0\x84\x9C"

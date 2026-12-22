@@ -6,6 +6,7 @@
   esp32dash photos list | delete NAME... | show NAME | start | stop | next | previous | pause | resume
   esp32dash photos set clock=on saver=photos-clock     how photos are shown; with nothing after it: the settings now
   esp32dash wear auto|off|NAME                         the mascot's hat
+  esp32dash brightness 60                              the screen's brightness, 1 to 100; without a number: what it is now
   esp32dash dashboard                                  the Dashboard to the front
   esp32dash status
 
@@ -22,7 +23,7 @@ from . import text
 from .panel import PanelError, from_env
 
 SHOWN_S = 5   # how long the display shows what was chosen
-SETTINGS = {"auto": "change photos by itself: on, off (firmware 0.15.1)", "interval": "seconds for each photo, 5 to 3600", "shuffle": "on, off", "clock": "the time over the photo in the slideshow: on, off",
+SETTINGS = {"auto": "change photos by itself: on, off (firmware 0.15.1)", "interval": "seconds for each photo, 5 to 86400", "shuffle": "on, off", "clock": "the time over the photo in the slideshow: on, off",
             "clock_position": "bottom-left, bottom-right, top-left, top-right, center", "clock_size": "normal, large",
             "saver": "the screen saver: off, photos, photos-clock, clock", "saver_after": "seconds without a touch, 60 to 7200"}
 SHOW = ("start", "stop", "next", "previous", "pause", "resume")
@@ -80,6 +81,10 @@ def show(args):
 
 def wear(args):
     from_env("esp32dash").wear(args.what)
+
+
+def brightness(args):
+    print(from_env("esp32dash").brightness(args.percent))
 
 
 def dashboard(args):
@@ -169,6 +174,12 @@ def seconds(value):
     return int(value)
 
 
+def percent(value):
+    if not value.isdigit() or not 1 <= int(value) <= 100:
+        raise argparse.ArgumentTypeError("1 to 100")
+    return int(value)
+
+
 def parser():
     a = argparse.ArgumentParser(prog="esp32dash", description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     subs = a.add_subparsers(required=True, metavar="COMMAND")
@@ -191,6 +202,8 @@ def parser():
     c.add_argument("--expires", type=seconds, default=0, metavar="SECONDS", help="close it after this time (default: it stays until dismissed)")
     c = command(subs, "wear", wear, "what the mascot wears")
     c.add_argument("what", help="auto (on holidays), off, or a name such as santa_hat")
+    c = command(subs, "brightness", brightness, "the screen's brightness, the same one its slider sets; prints it")
+    c.add_argument("percent", nargs="?", type=percent, help="1 to 100, to change it")
     command(subs, "dashboard", dashboard, "bring the Dashboard to the front")
     command(subs, "status", status, "the display's state, as JSON")
     photos = subs.add_parser("photos", help="the picture frame and screen saver").add_subparsers(required=True, metavar="COMMAND")

@@ -18,7 +18,8 @@ reuses both unchanged.
 | `wake` | (none) | screen on and back from the clock |
 | `volume` | 0..100 | speaker volume (capped by the firmware's limit) |
 | `say` | text | speaks it through Home Assistant's text to speech |
-| `play` | a WAV URL | plays it |
+| `play` | a WAV or MP3 URL | plays it |
+| `stop` | (none) | stops what plays |
 
 ## Route B: MQTT discovery (built)
 

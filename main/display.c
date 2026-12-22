@@ -97,6 +97,10 @@ esp_err_t display_start(void) {
     ESP_RETURN_ON_ERROR(esp_lcd_panel_disp_on_off(panel, true), "display", "on");
 
     lvgl_port_cfg_t lv = ESP_LVGL_PORT_INIT_CONFIG();
+    // The default, 7168 bytes, left under 900. LVGL draws an object inside its parent's drawing, about 625 bytes a level;
+    // a label on a dashboard card is the deepest, at some 6300. In internal RAM, not PSRAM: handlers here save settings,
+    // and a stack in PSRAM cannot be reached while flash is written.
+    lv.task_stack = 12288;
     ESP_RETURN_ON_ERROR(lvgl_port_init(&lv), "display", "lvgl");
     lvgl_port_display_cfg_t dc = {.io_handle = io, .panel_handle = panel, .buffer_size = BOARD_SCREEN_W * 100,
                                   .double_buffer = true, .hres = BOARD_SCREEN_W, .vres = BOARD_SCREEN_H,

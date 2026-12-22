@@ -10,12 +10,14 @@
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
 #include "freertos/stream_buffer.h"
-#include "model_path.h"
 #include "esp_wn_iface.h"
+#ifndef HAPANEL_SLIM
+#include "model_path.h"
 #include "esp_wn_models.h"
 
 // The packed ESP-SR models, linked into the app image (srmodels.S).
 extern const uint8_t srmodels_start[] asm("srmodels_bin_start");
+#endif
 
 static volatile bool enabled, recording;
 static StreamBufferHandle_t stream;
@@ -26,15 +28,20 @@ const char *wake_model(void) { return model; }
 
 static void publish(void) {
     status_t *s = status_edit();
+#ifdef HAPANEL_SLIM
+    enabled = false;   // cannot here; the stored choice stays as it is for the full image
+#endif
     s->wake_enabled = enabled;
     status_done();
 }
 
 void wake_set_enabled(bool on) {
     enabled = on;
+#ifndef HAPANEL_SLIM
     store_set_int("wake", on);
+#endif
     publish();
-    printf("VOICE wake word %s\n", on ? "on" : "off");
+    printf("VOICE wake word %s\n", enabled ? "on" : "off");
 }
 
 void mic_record_begin(void) {
@@ -53,6 +60,9 @@ static void mic_task(void *arg) {
     const esp_wn_iface_t *wn = NULL;
     model_iface_data_t *wn_data = NULL;
     int chunk = 512;
+#ifdef HAPANEL_SLIM
+    printf("VOICE no wake word in the factory image\n");
+#else
     srmodel_list_t *models = srmodel_load(srmodels_start);
     char *name = models ? esp_srmodel_filter(models, ESP_WN_PREFIX, NULL) : NULL;
     if (name && (wn = esp_wn_handle_from_name(name)) && (wn_data = wn->create(name, DET_MODE_95))) {
@@ -63,6 +73,7 @@ static void mic_task(void *arg) {
         printf("VOICE wake word model unavailable\n");
         wn_data = NULL;
     }
+#endif
     int16_t *mono = heap_caps_malloc(chunk * sizeof(int16_t), MALLOC_CAP_INTERNAL);
     int stale = 0;   // frames to drop after a pause in reading: they were heard before the sign was up
     for (;;) {
@@ -71,7 +82,7 @@ static void mic_task(void *arg) {
         capture_t want = privacy_muted() ? CAPTURE_OFF : recording ? CAPTURE_RECORDING : enabled && wn_data ? CAPTURE_LISTENING : CAPTURE_OFF;
         privacy_want(want);
         if (want == CAPTURE_OFF || !privacy_shown(CAPTURE_LISTENING)) {
-            stale = 4 * 512;   // more than the I2S DMA holds (about 90 ms)
+            stale = 4 * 512;   // 128 ms: more than the I2S DMA (48 ms) and the decimation filter hold
             vTaskDelay(pdMS_TO_TICKS(20));
             continue;
         }

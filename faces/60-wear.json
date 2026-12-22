@@ -1,0 +1,35 @@
+{
+"colors": {
+  "hat_dark": "#8f1626",
+  "hat_red": "#c4243a",
+  "hat_light": "#dd4353",
+  "fur": "#fff8ec",
+  "fur_dark": "#d9cbb8",
+  "party": "#6a4fd8",
+  "party_dark": "#4a34a8",
+  "party_band": "#ffd54a",
+  "party_dot": "#ff7fb0"
+},
+"parts": {
+  "tuft": {"ellipse": [0, 0, 10.5, 9.5], "color": "fur"},
+  "tuft_dark": {"ellipse": [0, 3, 10.5, 9.5], "color": "fur_dark"},
+  "fur_band": [{"x": -56, "y": -76, "draw": "$tuft"}, {"x": -42, "y": -73.5, "draw": "$tuft"}, {"x": -28, "y": -72, "draw": "$tuft"}, {"x": -14, "y": -71, "draw": "$tuft"}, {"y": -70.6, "draw": "$tuft"}, {"x": 14, "y": -71, "draw": "$tuft"}, {"x": 28, "y": -72, "draw": "$tuft"}, {"x": 42, "y": -73.5, "draw": "$tuft"}, {"x": 56, "y": -76, "draw": "$tuft"}]
+},
+"wear": {
+  "santa_hat": {"days": ["12-01", "12-26"], "draw": {"face_x": -9, "roll": 5, "draw": [
+    {"clip": {"rect": [0, -103, 60, 29], "color": "hat_dark", "corner": 0}, "draw": [
+      {"ellipse": [2, -80, 57, 50], "color": "hat_dark"}, {"ellipse": [-4, -80, 51, 50], "color": "hat_red"}]},
+    {"face_roll": -2, "draw": [
+      {"x": -43, "y": -103, "roll": -37, "draw": [{"ellipse": [-3, 4, 40, 16], "color": "hat_dark"}, {"ellipse": [0, 0, 42, 16.5], "color": "hat_red"}, {"ellipse": [2, -7, 25, 5], "color": "hat_light"}]},
+      {"ellipse": [-78, -81, 14, 14], "color": "fur_dark"}, {"ellipse": [-79, -83, 13, 12.5], "color": "fur"}]},
+    {"use": "fur_band", "with": {"tuft": "tuft_dark"}}, {"use": "fur_band", "with": {"tuft": "tuft"}}
+  ]}},
+  "party_hat": {"days": ["12-31", "01-01"], "draw": {"face_x": -9, "roll": 13, "draw": [
+    {"clip": {"x": 10.2, "y": -100, "roll": 23.5, "draw": {"rect": [0, 0, 22, 25], "color": "party", "corner": 0}}, "draw": [
+      {"x": -10.2, "y": -100, "roll": -23.5, "draw": {"rect": [0, 0, 22, 25], "color": "party_dark", "corner": 0}},
+      {"x": -14.2, "y": -100, "roll": -20, "draw": {"rect": [0, 0, 22, 27], "color": "party", "corner": 0}}]},
+    {"ellipse": [-7, -90, 3.4, 3.4], "color": "party_band"}, {"ellipse": [5.5, -96, 3, 3], "color": "party_dot"}, {"ellipse": [-2, -107, 2.6, 2.6], "color": "party_band"},
+    {"curve": [0, -83, 21, 7], "thick": 3.6, "color": "party_dot"}, {"ellipse": [0, -129, 6.5, 6.5], "color": "party_band"}, {"ellipse": [-2, -131, 2.4, 2.2], "color": "fur"}
+  ]}}
+}
+}

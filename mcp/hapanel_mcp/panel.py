@@ -282,6 +282,11 @@ class Panel:
         with self.session() as s:
             s.command(f"AGENT WEAR {what}")
 
+    def brightness(self, percent=None):
+        """The screen's brightness, 1 to 100; with a number, sets it first (that also wakes the screen)."""
+        with self.session() as s:
+            return int(s.command("AGENT BRIGHTNESS" + (f" {int(percent)}" if percent is not None else "")).split()[1])
+
     def bye(self, client_id):
         with self.session() as s:
             s.command(f"AGENT BYE {client_id}")

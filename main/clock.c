@@ -1,6 +1,15 @@
 // The time from Home Assistant, the clock screen, and the screen's brightness (see clock.h).
+#include "stacks.h"
 #include "clock.h"
+#include "brightness.h"
+#include "agent_look.h"
+#include "app.h"
 #include "agent_ui.h"
+#include "agent_choose.h"
+#include "camera_view.h"
+#include "photo_show.h"
+#include "settings.h"
+#include "update.h"
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -162,6 +171,9 @@ static volatile bool forced_off, wake_now;
 static int shown_level = -1;
 #define RECORDING_LEVEL 30   // the least the backlight shows while the microphone records
 static bool asleep;   // the screen is off for lack of touches
+static int saver_test_s, off_test_s;
+void clock_test_off(int seconds) { off_test_s = seconds; }
+void clock_test_saver(int seconds) { saver_test_s = seconds; }
 
 static void set_level(int level) {
     if (level != shown_level) {
@@ -182,23 +194,46 @@ void screen_set_brightness(int percent) {
     wake_now = true;
 }
 int screen_brightness(void) { return brightness; }
+void screen_slide_brightness(int percent) {
+    brightness = percent;
+    brightness_changed_us = 0;   // stored when it is let go
+    set_level(percent);
+}
+void screen_save_brightness(void) { brightness_changed_us = 0; store_set_int("brightness", brightness); }
 int screen_level(void) { return shown_level; }
 bool screen_on(void) { return !forced_off && !asleep; }
 void screen_wake(void) { forced_off = false; wake_now = true; }
 
 bool clock_showing(void) { return scr && lv_screen_active() == scr; }
 
+// The screen saver (docs/PHOTOS.md): photos (photo_show.c) or this clock, and the screen it covers and goes back to.
+static bool saver_clock;
+static lv_obj_t *behind;   // NULL: the app's own screen
+
+bool clock_saver(void) { return saver_clock && clock_showing(); }
+lv_obj_t *clock_behind(lv_obj_t *active) {
+    if (clock_showing()) active = saver_clock ? behind : NULL;
+    else if (photo_saver_active()) active = behind;
+    return active && lv_obj_is_valid(active) ? active : NULL;
+}
+
 static void leave(void *arg) {
     (void)arg;
-    lv_obj_t *agent = agent_ui_screen();   // a message or a prompt still waiting comes back first
-    if (clock_showing()) lv_screen_load(agent ? agent : ui_main_screen());
+    if (!clock_showing() && !photo_saver_active()) return;
+    lv_obj_t *agent = agent_ui_screen(), *back = clock_behind(lv_screen_active());   // a message or a prompt still waiting comes back first
+    lv_screen_load(agent ? agent : back ? back : ui_main_screen());
+    if (saver_clock || back) printf("SAVER ended\n");
+    saver_clock = false;
+    behind = NULL;
 }
+void clock_leave(void) { leave(NULL); }
 
 // A touch on the clock goes to the dashboard. The finger's press and release are used up here, so the control that
 // comes back under it is not pressed.
-static void on_touch(lv_event_t *e) {
+void clock_leave_on_touch(lv_event_t *e) {
+    (void)e;
     lv_indev_t *i = lv_indev_active();
-    if (i) { lv_indev_wait_release(i); lv_indev_stop_processing(i); }
+    if (i) lv_indev_wait_release(i);   // (lv_indev_stop_processing, asked from here, would also swallow the next touch)
     lv_async_call(leave, NULL);
 }
 
@@ -208,10 +243,15 @@ static void update_text(void) {
     clock_date(d, sizeof(d));
     if (strcmp(lv_label_get_text(time_label), t)) lv_label_set_text(time_label, t);
     if (strcmp(lv_label_get_text(date_label), d)) lv_label_set_text(date_label, d);
+    int x = 0, y = 0;
+    if (saver_clock) photo_drift(lv_tick_get() / 60000, &x, &y);   // for hours on end: not always in the same place
+    lv_obj_set_style_translate_x(time_label, x, 0); lv_obj_set_style_translate_y(time_label, y, 0);
+    lv_obj_set_style_translate_x(date_label, x, 0); lv_obj_set_style_translate_y(date_label, y, 0);
 }
 
 void clock_show(void) {
     if (!scr || clock_showing()) return;
+    saver_clock = false;
     update_text();
     lv_screen_load(scr);
     printf("CLOCK shown\n");
@@ -241,30 +281,55 @@ static bool recording(void) {
     return s.voice == VOICE_RECORDING || privacy_wants_recording();
 }
 
+// Not over something that is used without touching the screen, or that waits for an answer.
+static bool saver_must_wait(void) {
+    return agent_ui_screen() || agent_choose_waiting() || agent_look_busy() || camera_view_wanted() || voice_busy() || update_in_progress() || settings_setting_up();
+}
+
+static void saver_start(bool photos) {
+    if (photos ? photo_saver_active() : saver_clock && clock_showing()) return;
+    lv_obj_t *under = clock_behind(lv_screen_active());
+    if (photos) { photo_saver_begin(); lv_screen_load(photo_show_screen()); saver_clock = false; }
+    else { clock_show(); saver_clock = true; }
+    behind = under;
+    printf("SAVER %s\n", photos ? "photos" : "clock");
+}
+
+// One idle time decides what the screen does (photo_rest in photo_rules.c): the screen saver, or the clock; then off.
 static void tick(lv_timer_t *t) {
     (void)t;
     if (brightness_changed_us && esp_timer_get_time() - brightness_changed_us >= SAVE_AFTER_US) {
         brightness_changed_us = 0;
         store_set_int("brightness", brightness);
     }
-    if (wake_now || voice_busy()) { wake_now = false; lv_display_trigger_activity(NULL); }
-    uint32_t idle = lv_display_get_inactive_time(NULL) / 1000;
-    int clock_s = clock_after(), off_s = screen_off_after();
+    bool woken = wake_now || voice_busy();
+    if (woken) { wake_now = false; lv_display_trigger_activity(NULL); }
     if (clock_showing()) update_text();
     if (forced_off) { set_level(recording() ? RECORDING_LEVEL : 0); return; }
     status_t s;
     status_get(&s);
     if (s.setup_ap[0] && !s.ip[0]) { asleep = false; set_level(brightness); return; }   // setting up: keep the QR codes up
-    if (off_s > 0 && idle >= (uint32_t)off_s) {
-        if (!asleep) { asleep = true; clock_show(); printf("CLOCK screen off\n"); }
-        set_level(0);   // the touch that wakes it lands on the clock, which only goes back to the dashboard
+    char known[12];
+    photo_settings_t p = photo_settings();
+    lv_obj_t *active = lv_screen_active();
+    rest_in_t in = {.idle_s = camera_view_keeps_on() || agent_look_keeps_on() || brightness_showing() ? 0 : lv_display_get_inactive_time(NULL) / 1000,   // live video keeps it on
+                    .clock_s = clock_after(), .off_s = off_test_s ? off_test_s : screen_off_after(), .saver = p.saver, .saver_s = saver_test_s ? saver_test_s : p.saver_s,
+                    .photos = photo_playable(), .time_known = clock_text(known, sizeof(known)),   // no clock before the time is known
+                    // The Dashboard has the time on it already, and the mascot; a slideshow is there to be seen: only dimmed.
+                    .stays = active == dashboard_app.screen() || (photo_show_active() && !photo_saver_active()),
+                    .busy = p.saver != SAVER_OFF && saver_must_wait()};
+    rest_t rest = photo_rest(&in);
+    if (rest == REST_OFF) {
+        if (!asleep) { asleep = true; if (!photo_saver_active()) clock_show(); printf("CLOCK screen off\n"); }
+        set_level(0);   // the touch that wakes it lands on the clock, or the screen saver, which only go back to what was there
         return;
     }
     asleep = false;
-    char known[12];   // no clock to show before the time is known
-    if (clock_s > 0 && idle >= (uint32_t)clock_s && clock_text(known, sizeof(known))) clock_show();
-    else if (clock_showing() && idle < 1 && voice_busy()) leave(NULL);
-    int level = clock_showing() ? clock_level() : brightness;
+    if (photo_saver_active() ? woken || rest == REST_NONE : clock_showing() && (saver_clock ? woken || update_in_progress() : in.idle_s < 1 && voice_busy())) leave(NULL);
+    else if (rest == REST_CLOCK) clock_show();
+    else if (rest == REST_SAVER_PHOTOS || rest == REST_SAVER_CLOCK) saver_start(rest == REST_SAVER_PHOTOS);
+    int level = clock_showing() || rest != REST_NONE ? clock_level() : brightness;
+    if (brightness_showing() && level < BRIGHTNESS_MIN) level = BRIGHTNESS_MIN;   // Home Assistant can set less: the slider is still found
     set_level(recording() && level < RECORDING_LEVEL ? RECORDING_LEVEL : level);
 }
 
@@ -282,7 +347,7 @@ void clock_start(void) {
     lv_obj_set_size(bg, BOARD_SCREEN_W, BOARD_SCREEN_H);
     lv_obj_remove_flag(bg, LV_OBJ_FLAG_SCROLLABLE);
     lv_obj_add_flag(bg, LV_OBJ_FLAG_CLICKABLE);
-    lv_obj_add_event_cb(bg, on_touch, LV_EVENT_PRESSED, NULL);
+    lv_obj_add_event_cb(bg, clock_leave_on_touch, LV_EVENT_PRESSED, NULL);
     lv_obj_set_flex_flow(bg, LV_FLEX_FLOW_COLUMN);
     lv_obj_set_flex_align(bg, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
     lv_obj_set_style_pad_row(bg, GAP, 0);
@@ -303,5 +368,5 @@ void clock_start(void) {
     statusbar_add(bar, STATUSBAR_PRIVACY_ONLY);
     update_text();
     lv_timer_create(tick, 500, NULL);
-    xTaskCreate(time_task, "clock", 4096, NULL, 3, NULL);
+    task_in_psram(time_task, "clock", 4096, 3, NULL, tskNO_AFFINITY);
 }

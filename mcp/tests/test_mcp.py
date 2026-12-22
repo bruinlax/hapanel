@@ -22,7 +22,7 @@ class Fake(socketserver.ThreadingTCPServer):
         super().__init__(("127.0.0.1", 0), Handler)
         self.outcome, self.calls, self.polls, self.id, self.wire = outcome, [], 0, 0, b""
         self.say_error = ""
-        self.presence = []
+        self.presence, self.brightness = [], 80
         self.photos, self.photos_said, self.photos_room = [], [], 300_000
         self.wear = {"set": "auto", "now": "", "names": ["santa_hat", "party_hat"]}
         self.look = {"id": 0, "kind": "look", "state": "none", "paused": False, "left": -1, "sent": 0, "picture": {"n": 0, "bytes": 0, "width": 0, "height": 0}}
@@ -63,6 +63,8 @@ class Handler(socketserver.StreamRequestHandler):
                 self.out(f"OK {srv.id}")
             elif w[:2] == ["AGENT", "WEAR"]:
                 srv.wear["set"] = srv.wear["now"] = w[2]; self.out("OK")
+            elif w[:2] == ["AGENT", "BRIGHTNESS"]:
+                srv.brightness = int(w[2]) if w[2:] else srv.brightness; self.out(f"OK {srv.brightness}")
             elif cmd == "AGENT FOCUS":
                 srv.presence.append(cmd); self.out("OK")
             elif w[:2] in (["AGENT", "HERE"], ["AGENT", "BYE"]):
@@ -163,7 +165,7 @@ def call(fake, tmp_path, tool, args, key=KEY, **env):
             assert {t.name for t in (await s.list_tools()).tools} == {"notify", "speak", "listen", "ask", "play_wav", "panel_status", "show_dashboard",
                                                                        "look", "watch", "watch_picture", "watch_stop", "photos_list", "photos_add",
                                                                        "photos_delete", "photos_move", "photos_show", "photos_get", "photos_settings",
-                                                                       "mascot_wear"}
+                                                                       "mascot_wear", "brightness"}
             if isinstance(tool, list):
                 return [await s.call_tool(t, a) for t, a in tool]
             return await s.call_tool(tool, args)
@@ -246,6 +248,16 @@ def test_what_the_mascot_wears(fake, tmp_path):
     f.wear = None
     old = call(f, tmp_path, "mascot_wear", {})
     assert old.isError and "update the panel" in old.content[0].text
+
+
+def test_brightness(fake, tmp_path):
+    f = fake()
+    now, dim, no = call(f, tmp_path, [("brightness", {}), ("brightness", {"percent": 35}), ("brightness", {"percent": 0})], None)
+    assert "80" in now.content[0].text and "35" in dim.content[0].text and no.isError and f.brightness == 35
+    settings_file(tmp_path, f.server_address[1])
+    assert cli(tmp_path, "brightness", HOME=str(tmp_path)).stdout == "35\n"
+    assert cli(tmp_path, "brightness", "60", HOME=str(tmp_path)).stdout == "60\n" and f.brightness == 60
+    assert cli(tmp_path, "brightness", "0", HOME=str(tmp_path)).returncode == 2
 
 
 def test_look_returns_the_picture_that_was_sent(fake, tmp_path):

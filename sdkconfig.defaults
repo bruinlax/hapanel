@@ -34,6 +34,18 @@ CONFIG_SR_WN_WN9_JARVIS_TTS=y
 CONFIG_HTTPD_MAX_REQ_HDR_LEN=2048
 CONFIG_HTTPD_MAX_URI_LEN=1024
 CONFIG_LWIP_MAX_SOCKETS=16
+# Live video from another site: the default receive window (5760 bytes) allows about 1 Mbit/s at 40 ms round trip, this
+# one ten times that; with selective acknowledgements one lost packet does not stop the picture. lwIP has no window per
+# connection. What waits for its reader waits in PSRAM: lwIP's own buffers, and with the copy also Wi-Fi's packets
+# (Ethernet's: main/net.c). The tunnel's: components/microlink.
+CONFIG_LWIP_TCP_WND_DEFAULT=57600
+CONFIG_LWIP_TCP_RECVMBOX_SIZE=48
+CONFIG_LWIP_TCP_OOSEQ_MAX_PBUFS=32
+CONFIG_LWIP_TCP_SACK_OUT=y
+CONFIG_SPIRAM_TRY_ALLOCATE_WIFI_LWIP=y
+CONFIG_LWIP_L2_TO_L3_COPY=y
+# A window through the tunnel arrives as bursts of UDP packets; with room for 6, the rest of a burst was lost.
+CONFIG_LWIP_UDP_RECVMBOX_SIZE=32
 CONFIG_LV_USE_FONT_COMPRESSED=y
 
 # Internal RAM is kept for what needs it (DMA, interrupts, the Wi-Fi link's timing); bulk memory goes to PSRAM:
@@ -44,12 +56,7 @@ CONFIG_SPIRAM_MALLOC_ALWAYSINTERNAL=4096
 CONFIG_MBEDTLS_EXTERNAL_MEM_ALLOC=y
 CONFIG_MDNS_TASK_CREATE_FROM_SPIRAM=y
 
-# Tailscale (MicroLink): control plane over TLS on 443, certificates checked; hapanel does its own update rollback.
-CONFIG_ML_CTRL_TLS=y
-CONFIG_ML_CTRL_TLS_VERIFY_CERT=y
-CONFIG_ML_OTA_ROLLBACK=n
-CONFIG_ML_MAX_PEERS=8
-# MicroLink's WireGuard interface keeps its own data in lwIP's netif->state, where esp_netif (IDF 6) otherwise looks
-# for its own handle on every interface and crashes when the tunnel comes up. With the bridge option on, esp_netif
-# keeps its handle in the netif's client data instead (lwipopts.h, LWIP_ESP_NETIF_DATA). No bridge is created.
-CONFIG_ESP_NETIF_BRIDGE_EN=y
+# Tailscale: what the tailnet component needs is in components/tailnet/sdkconfig.tailnet (tools/build.sh adds it). The
+# relay region the panel is reached through, if the control server has it (else the server's first): Tailscale's
+# region 17 (Los Angeles). Choose one near the panel.
+CONFIG_ML_DERP_REGION=17
