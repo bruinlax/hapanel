@@ -1,11 +1,11 @@
 [project]
 name = "hapanel-mcp"
-version = "0.1.0"
+version = "0.2.0"
 description = "MCP server for a hapanel display: an LLM shows messages, speaks, and (after Allow on the panel) listens"
 readme = "README.md"
 license = "MIT"
 requires-python = ">=3.11"
-dependencies = ["mcp>=1.10,<2", "cryptography>=43"]
+dependencies = ["mcp>=1.10,<2", "cryptography>=43", "pyserial>=3.5", "pillow>=11", "pillow-heif>=0.21"]
 
 [project.optional-dependencies]
 whisper = ["faster-whisper>=1.1"]
@@ -13,6 +13,7 @@ test = ["pytest>=8"]
 
 [project.scripts]
 hapanel-mcp = "hapanel_mcp.server:main"
+esp32dash = "hapanel_mcp.cli:main"
 
 [build-system]
 requires = ["hatchling>=1.25"]

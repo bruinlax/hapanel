@@ -1,8 +1,8 @@
 # Agents: an LLM on the panel
 
-An LLM on a computer can show a message on the panel, speak, play a sound, and ask to listen, through the MCP server in
-`mcp/`. It needs no Home Assistant: that is a separate app on the same panel. The firmware part is `main/agent.c` (commands and recording), `main/agent_ui.c` (the screen) and
-`main/agent_req.c` (parsing, host-tested).
+An LLM on a computer can show a message on the panel, speak, play a sound, ask a question with choices to tap, and ask to listen, through the MCP server in
+`mcp/`. It needs no Home Assistant: that is a separate app on the same panel. The firmware part is `main/agent.c` (commands and recording), `main/agent_ui.c` (the screen), `main/agent_choose.c` and
+`main/agent_choose_ui.c` (a question with choices) and `main/agent_req.c` (parsing, host-tested).
 
 ## Connecting an assistant
 
@@ -48,8 +48,8 @@ an ear while it listens for the wake word (the sound stays on the chip, frame by
 sound is kept or sent. It is enforced where the microphone is read, not by each feature: the
 microphone is not read until the sign is drawn, sound is kept only when the red sign was up before it was heard, and
 recording turns the screen on first. With the wake word off and nothing recording, the microphone is not read at all,
-and the bar shows it crossed out. STATUS has `privacy.microphone`: `off`, `listening` or `recording`. The panel
-has no camera; one would have to go through the same place.
+and the bar shows it crossed out. STATUS has `privacy.microphone`: `off`, `listening` or `recording`. The camera
+goes through the same place (Camera, below).
 
 **Mute** (Settings > Panel, or `MUTE ON|OFF` on the USB or full console; never with an assistant's key) stops it at the
 lowest level: the microphone is not read, the codec's input is muted as well, a request to listen is refused with
@@ -64,6 +64,24 @@ and **Allow**. The prompt waits for its answer: it has no time limit unless the 
 seconds); an assistant that stops waiting takes it off the screen. After Allow the band turns red ("Recording: speak
 your answer now") and waits up to 10 s for speech; when it ends, the band says how for 3 s (Sent, Nothing heard,
 Denied, No answer in time, Cancelled).
+
+## A question with choices
+
+`AGENT ASK` shows a question with a large button for each of 2 to 6 choices, and a small **Dismiss**. It uses no
+microphone and makes no sound. The tapped button lights up for a second, then the question closes; `AGENT STATE` has the
+number of the choice. It closes after 2 minutes, or the time the assistant gives. As with Allow, a touch in the first
+second does not count and the network console's `TAP` cannot choose; on USB it can. There is one prompt at a time: while a
+question or a request to listen waits, another is refused with `busy`. The question is wiped from memory when it closes,
+and the log never has it or the answer.
+
+The MCP tool is `ask(question, choices)`. Without an assistant, from a shell or a script (`esp32dash`, see `mcp/README.md`):
+
+```
+HAPANEL_HOST=192.168.1.50 HAPANEL_KEY_FILE=~/.config/hapanel/key esp32dash ask "Lunch?" "Pizza" "Salad" "Skip it"
+HAPANEL_SERIAL=auto esp32dash ask "Lunch?" "Pizza" "Salad" "Skip it"
+```
+
+It prints the chosen text and shows it on the panel for 5 s; `esp32dash ask --help` has the options and exit codes.
 
 ## Notification sound
 
@@ -93,8 +111,39 @@ does this with `HAPANEL_SERIAL=auto` (`../mcp/README.md`). The Dashboard shows s
 
 ## Camera
 
-There is none yet. The firmware has no camera driver, and `AGENT STATE` says `"camera":false`. A capture would use the
-same prompt as listening.
+The display has a camera at its front. An assistant can ask for a look through it, and you can show it something
+yourself. (`main/agent_look.c`; who may look and when is `main/look_rules.c`, host-tested; the camera is `main/camera_dev.c`.)
+
+- **One picture** (`look`). The panel shows who asks and why, with **Not now** and **Allow**. After Allow you see the live
+  picture, large and mirrored, so that you can hold the thing up; **Take picture**, or **In 3 s** when your hands are
+  full. Then the picture stands still, not mirrored: it is the very JPEG that would be sent. **Send**, **Again** or
+  **Cancel**. The assistant gets nothing, not even word that there is a picture, before Send.
+- **A watch** (`watch`), for "see what I am working on": allowed once, for the minutes on the prompt (30 at most), with a
+  picture every so many seconds (2 at least). The live picture, the time left and the number of pictures sent stay on the
+  screen, with a large **Stop**, which works at once, and **Pause**. A pause does not make the watch longer.
+- **Show the assistant something**, on the Dashboard while an assistant is connected: the same, started by you. The picture
+  waits in memory for 5 minutes at most; tell the assistant to look (`look` with `waiting=true`). The panel says who got
+  it and when.
+
+What protects it:
+
+- The camera is off unless its live picture and the red **CAMERA ON** sign are on a lit screen. The sign is drawn before the
+  camera starts and goes after the sensor has confirmed that it stopped (`main/privacy.h`). Screen off, a message or a
+  question in front, or the watch put aside: the camera is off and the watch waits. This board has no switch for the
+  sensor's power: off means in standby, sending nothing. STATUS has `privacy.camera`: `off` or `on`.
+- Allow, Take picture, Send and "Show the assistant something" need a finger; a `TAP` from the network does not count (on USB
+  it does, as everywhere). Allow does nothing in its first second. Cancel, Stop and Not now always work.
+- Pictures are in memory only and leave only sealed, on the console connection of the assistant that asked: another key
+  gets `no-picture`. They are overwritten once fetched, thrown away, or not fetched within 2 minutes. The log says that a
+  picture was taken and its size, never why.
+- One use at a time. After **Not now** no new request for 30 s. It ends when the assistant says `BYE`, is silent for 2 minutes,
+  or its key is removed. There is no sound.
+- **Settings > Dashboard > Camera for assistants**, off: every request is refused (`camera-off`), and what is going on ends.
+  This has nothing to do with Home Assistant, which never gets this camera's pictures.
+
+A picture is 1280 x 720, JPEG quality 85 (75 for a watch). The panel sets exposure and white balance itself and keeps to
+whole periods of the mains frequency, so that lamps make no bands: 60 Hz for a time zone in the Americas or none, else 50 Hz. The lens
+has no focus motor.
 
 ## Commands
 
@@ -106,21 +155,28 @@ On the network console, with an assistant's key or the console key, each line si
 | `AGENT BEGIN <bytes>` | `OK` | start an upload, 2 MB at most |
 | `AGENT PUT <offset> <n>` + sealed bytes | `ACK <offset + n>` | the next part, n at most 4096 (network) |
 | `AGENT PUT64 <offset> <base64>` | `ACK <offset + n>` | the next part, up to 600 bytes (USB) |
-| `AGENT SHOW` | `OK <id>` | show the uploaded JSON: `from`, `title`, `text` (markdown, 4000 bytes), `sound` (true: the panel's notification sound) |
+| `AGENT SHOW` | `OK <id>` | show the uploaded JSON: `from`, `title`, `text` (markdown, 4000 bytes), `sound` (true: the panel's notification sound), `expires` (seconds until it closes by itself; none or 0: it stays until dismissed) |
 | `AGENT SAY` | `OK <id>` | speak `text` (1000 bytes) through Home Assistant |
 | `AGENT PLAY` | `OK <id>` | play the uploaded WAV |
 | `AGENT LISTEN` | `OK <id>` | ask to listen: `from`, `text` (why), `seconds` (1 to 60), `expires` (seconds; none or 0: it waits for an answer). `ERR muted` while muted |
-| `AGENT STATE` | JSON | `listen`: `asking`, `denied`, `expired`, `recording`, `ready`, `silent`, `failed`, `cancelled`; `message`; `speaker` |
+| `AGENT ASK` | `OK <id>` | ask a question: `from`, `text` (one line, 200 bytes), `choices` (2 to 6 strings, one line, 40 bytes each), `expires` (seconds; none: 120, 0: it waits for an answer). `ERR busy`, `bad-text`, `no-text`, `bad-choices`, `bad-expires` |
+| `AGENT LOOK` | `OK <id>` | ask for one picture: `from`, `text` (why; one line, 200 bytes), `expires` (as for `ASK`), `client` (the 8 hex digits of `HERE`: it ends when that program goes). `ERR busy`, `camera-off`, `refused-recently`, `picture-waits` (one the person took is there: fetch that), `bad-…` |
+| `AGENT WATCH` | `OK <id>` | the same with `minutes` (1 to 30) and `every` (seconds, 2 or more); `client` is needed |
+| `AGENT PIC <id> <n> <offset>` | `BLOB <n>` + sealed bytes | part of picture `n`, up to 16 KB (network). `ERR no-picture`, `newer-picture` |
+| `AGENT PIC64 <id> <n> <offset>` | `BLOB64 <n> <base64>` | the same, up to 600 bytes (USB) |
+| `AGENT PHOTOS ...` | | the picture frame: list, add, show, delete, settings ([PHOTOS.md](PHOTOS.md)) |
+| `AGENT STATE` | JSON | `listen`: `asking`, `denied`, `expired`, `recording`, `ready`, `silent`, `failed`, `cancelled`; `ask`: `id`, `state` (`none`, `asking`, `picked`, `dismissed`, `expired`, `cancelled`), `choice` (from 1; 0: none picked); `message`; `speaker`; `look`: `id`, `kind` (`look`, `watch`, `show`), `state` (`asking`, `live`, `countdown`, `taking`, `review`, `sent`, `watching`, then `fetched`, `refused`, `cancelled`, `expired`, `stopped`, `gone`, `failed`), `paused`, `left` (seconds), `sent`, `picture` (`n`, `bytes`, `width`, `height`; zeros until it may be fetched); `camera`: allowed in Settings |
 | `AGENT GET <id> <offset>` | `BLOB <n>` + sealed bytes | part of a recording: 16 kHz, 16-bit, mono, no header (network) |
 | `AGENT GET64 <id> <offset>` | `BLOB64 <n> <base64>` | the same, up to 600 bytes (USB) |
-| `AGENT DROP <id>` | `OK` | fetched: wipe it |
-| `AGENT CANCEL <id>` | `OK` | take the prompt back, or stop and wipe the recording |
+| `AGENT DROP <id>` | `OK` | fetched: wipe it (a recording or a picture) |
+| `AGENT CANCEL <id>` | `OK` | take the prompt or the question back, stop and wipe the recording, or end the look or the watch |
 | `AGENT HERE <8 hex> <unix time> <name>` | `OK` | this program is connected (again within 2 minutes, or it is dropped) |
 | `AGENT BYE <8 hex>` | `OK` | it stops |
+| `AGENT WEAR auto\|off\|<name>` | `OK` | what the mascot wears, kept (`WEAR.md`); STATE has `wear` |
 | `AGENT FOCUS` | `OK` | the Dashboard to the front, and the screen on (a message or prompt on the screen stays) |
 
 A sealed part is a 12-byte random nonce, the AES-256-GCM ciphertext and its 16-byte tag. The key is HMAC-SHA256 of
-`agent-seal` under the console session's key. The additional data is `put <offset> <n>` or `get <id> <offset> <n>`, so a
+`agent-seal` under the console session's key. The additional data is `put <offset> <n>`, `get <id> <offset> <n>` or `pic <id> <picture> <offset> <n>`, so a
 part cannot be moved, or used in another session. The sizes, states and timing of all this can still be seen on the
 network, and replies other than the parts are not signed.
 

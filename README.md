@@ -10,6 +10,8 @@ for Wi-Fi, a microphone and a speaker. Use either app, or both:
 With Home Assistant, say **"Jarvis"**. The panel listens, sends what you said to Home Assistant's Assist, shows what it heard and the
 answer, and speaks the answer.
 
+From a shell or a script, **`esp32dash`** uses the same API: `esp32dash ask "Lunch?" "Pizza" "Salad"`. See [mcp/README.md](mcp/README.md).
+
 ## What it does
 
 - **Dashboards**: once signed in, the panel draws a Home Assistant dashboard itself (no browser): the default one,

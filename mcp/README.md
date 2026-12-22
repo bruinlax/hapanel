@@ -1,6 +1,6 @@
 # hapanel-mcp
 
-An MCP server that lets an LLM use a hapanel display: show a message, speak, play a sound, and ask to listen. It runs
+An MCP server that lets an LLM use a hapanel display: show a message, speak, play a sound, ask a question with choices to tap, ask to listen, and ask to see something through its camera. It runs
 on your computer and talks to the panel's signed network console (firmware 0.11.0 or later). `../docs/AGENT.md` has the
 protocol and what protects it.
 
@@ -9,9 +9,15 @@ protocol and what protects it.
 | `notify` | a message in light markdown, with the panel's notification sound (chosen on the panel, or None) and, if you like, spoken words; it stays until dismissed |
 | `speak` | says something aloud |
 | `listen` | shows a prompt; after **Allow** on the panel it records until a pause and returns the words |
+| `ask` | shows a question with 2 to 6 choices and returns the one that was tapped; `expired` after 2 minutes, or the time you give. Needs a panel with `AGENT ASK` |
+| `look` | asks to see something: after **Allow** the person takes the picture on the panel and presses **Send**; returns it as an image. `waiting=true` fetches one they took by themselves |
+| `watch`, `watch_picture`, `watch_stop` | after **Allow**, a picture every few seconds for up to 30 minutes, each fetched with `watch_picture` |
+| `photos_add`, `photos_list`, `photos_get`, `photos_delete`, `photos_move` | the photos of the picture frame: files or folders from this computer, made ready and without their metadata |
+| `photos_show`, `photos_settings` | the slideshow (start, stop, next, pause, one photo now), and its settings with the screen saver's |
 | `play_wav` | plays a WAV file from this computer |
 | `panel_status` | whether the panel answers, whether the message was dismissed |
 | `show_dashboard` | brings the Dashboard (a clock, and what is connected) to the front; silent |
+| `mascot_wear` | a hat for the mascot: `auto` (on holidays), `off`, or a name |
 
 ## Set up
 
@@ -71,6 +77,36 @@ a serial monitor first. Everything works as over the network, and the panel stil
   computer: with the `whisper` extra, or with `HAPANEL_WHISPER=auto`, which lets uv install it at the first `listen` (the
   panel's own configuration does that). It downloads its model on first use (`HAPANEL_WHISPER_MODEL`, default `base`).
   With neither, `listen` returns the recording itself, which few models can hear.
+
+## From a shell or a script: esp32dash
+
+The same API without an MCP client. Install it with uv, or run it once with `uvx --from`:
+
+```
+uv tool install "git+https://github.com/bruinlax/hapanel#subdirectory=mcp"
+
+esp32dash ask "Lunch?" "Pizza" "Salad" "Skip it"
+esp32dash show "Build finished" --expires 30
+esp32dash photos add ~/Pictures/summer beach.heic --start
+esp32dash photos list
+esp32dash photos delete beach.jpg
+esp32dash photos set clock=on saver=photos-clock saver_after=300
+esp32dash wear santa_hat
+```
+
+It takes the display from the same `HAPANEL_HOST` and `HAPANEL_KEY_FILE`, or `HAPANEL_SERIAL=auto`. To set them once, put them in
+`~/.config/hapanel/esp32dash.env`:
+
+```
+HAPANEL_HOST=192.168.1.50
+HAPANEL_KEY_FILE=~/.config/hapanel/console.key
+```
+
+`ask` prints only the chosen text, and the display shows it for 5 s. Without an answer it says why on stderr, and the exit code is
+3 (dismissed), 4 (no answer in time) or 1 (the display could not be used). `photos add` searches folders with their subfolders,
+and sends each photo without its place, date and other metadata; the exit code is 1 when one was not added. `esp32dash --help`
+and `esp32dash photos set --help` have the rest. Photos, `ask` and `wear` need firmware 0.15.0. Its source follows here soon; this repository has 0.13.0
+so far, which shows messages.
 
 ## Tests
 

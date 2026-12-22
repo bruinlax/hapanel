@@ -50,3 +50,22 @@ def cut(s, limit):
 
 def one_line(s, limit=TITLE_MAX):
     return cut(" ".join(plain(s).split()), limit)
+
+
+QUESTION_MAX, CHOICES_MAX, CHOICE_MAX = 200, 6, 40
+
+
+def question(q, choices):
+    """A question and its choices as the panel shows them. ValueError when they do not fit: cut short, a question could
+    mean something else and two choices could look the same."""
+    if not 2 <= len(choices) <= CHOICES_MAX:
+        raise ValueError(f"give 2 to {CHOICES_MAX} choices")
+    out = []
+    for what, s, limit in [("the question", q, QUESTION_MAX)] + [(f"choice {i}", c, CHOICE_MAX) for i, c in enumerate(choices, 1)]:
+        s = " ".join(plain(s).split())
+        if not s:
+            raise ValueError(f"{what} has no text the panel can show")
+        if len(s.encode()) > limit:
+            raise ValueError(f"{what} is too long: at most {limit} characters")
+        out.append(s)
+    return out[0], out[1:]
