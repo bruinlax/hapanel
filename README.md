@@ -12,6 +12,8 @@ answer, and speaks the answer.
 
 From a shell or a script, **`esp32dash`** uses the same API: `esp32dash ask "Lunch?" "Pizza" "Salad"`. See [mcp/README.md](mcp/README.md).
 
+**Just got one?** Plug it into a computer and start with [docs/USB.md](docs/USB.md): it works over USB with no network and no key.
+
 ## What it does
 
 - **Dashboards**: once signed in, the panel draws a Home Assistant dashboard itself (no browser): the default one,
@@ -110,6 +112,8 @@ The dashboard shown is Home Assistant's default one. If that is still Home Assis
 control of it (or make your own) first: the automatic one has no configuration to read.
 
 ## Console
+
+Step by step over USB, for any computer: [docs/USB.md](docs/USB.md).
 
 Commands work on the USB serial port (115200, any terminal) and on the network console (TCP 3232, which needs the
 console key; `KEY` on USB shows it; every network command is signed, see docs/SECURITY.md). Use `tools/update.py`:
@@ -240,7 +244,7 @@ components/      libraries copied from tagged releases of a shared collection: t
                  Never edited here: tools/kit.sh checks them and copies a newer release
 tools/           build, sign, update, fonts
 test/            host tests, test Home Assistant, emulator, throwaway tailnet
-docs/            PHOTOS.md, CABLE_UPDATE.md, SECURITY.md, ROADMAP.md, TAILSCALE.md, HA-MQTT.md, HA-ENTITIES.md, WEAR.md
+docs/            USB.md, PHOTOS.md, CABLE_UPDATE.md, SECURITY.md, ROADMAP.md, TAILSCALE.md, HA-MQTT.md, HA-ENTITIES.md, WEAR.md
 mcp/             the MCP server for an LLM (docs/AGENT.md)
 spec/, server/   the Home Assistant device's command set, and a Python package that checks and drives it
 ```

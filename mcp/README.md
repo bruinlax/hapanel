@@ -52,6 +52,8 @@ Tailscale on both (`../docs/TAILSCALE.md`) and the panel's 100.x address.
 
 ### Over USB only
 
+Step by step, with what to do when it does not answer: [docs/USB.md](../docs/USB.md).
+
 Plug the panel into the computer with a data cable: no network and no key. It is a standard USB serial port
 (`/dev/ttyACM0` on Linux, `/dev/cu.usbmodem…` on a Mac, `COM3` on Windows), found by itself with `auto`:
 
